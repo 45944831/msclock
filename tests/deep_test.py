@@ -10,6 +10,10 @@ PKG = "com.wb.msclock"
 RESULTS = []
 
 def sh(args, timeout=30):
+    # 输入操作前唤醒并解锁，避免锁屏时点击/滑动落在锁屏上（长测试常见）
+    if len(args) >= 3 and args[0] == "shell" and args[1] == "input" and args[2] in ("tap", "swipe", "text", "keyevent"):
+        import reset_state
+        reset_state.wake()
     return subprocess.run(["adb"] + args, capture_output=True, text=True, timeout=timeout).stdout
 
 # ---------------- 机型档案（全部坐标为真机实测） ----------------
@@ -34,7 +38,7 @@ else:                        # OPPO PEYM00, 1080x2400, 480dpi（实测标定）
              mid_gt_done=True,
              src=(540, 1610), set=(540, 1800),
              adj_p=(971, 1346), adj_m=(844, 1346),
-             y_size=471, y_alpha=701, reset=(540, 1066),
+             y_size=471, y_alpha=701, reset=(540, 1152),
              tx0=150, tw=797, selx=700,
              box_y=(300, 800), box_x=(100, 1075), frame_base=633,
              swipe=(900, 540, 500, 900), longpress=(300, 870),
@@ -61,6 +65,11 @@ def shot(name):
     # 高负载时单张截图可达 5~15s，留足超时并重试一次
     for attempt in range(2):
         try:
+            # 截图前唤醒并按需解锁：长测试中 ColorOS 会自动锁屏，
+            # 只 WAKEUP 不解锁会抓到锁屏图，导致全部像素判定误判。
+            import reset_state
+            reset_state.wake()
+            time.sleep(0.15)
             p = subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=45)
             if p.stdout[:8] == b"\x89PNG\r\n\x1a\n":
                 with open(path, "wb") as f:
@@ -100,28 +109,36 @@ def blue_top(path):
     return -1
 
 def find_seeks(path):
-    """返回设置页滑杆 y：检测含 MIUI 绿色 accent(≈61,220,132) 的行。
-    已实测：大小轨道 y≈412（x=200 绿）、透明度轨道 y≈621（全绿）；
-    旧的"非白横带"法会把卡片间隙(BG色 y475)与边框误判为滑杆，故弃用。
-    绿色行数≠2 时回退到实测常量。"""
+    """返回设置页滑杆 y：检测含 accent 色的行。
+    兼容两版主题：v1.5 绿色 accent(≈61,220,132)，v1.6 UI 改进后蓝色 accent(#2F6FED≈47,111,237)。
+    旧的"非白横带"法会把卡片间隙与边框误判为滑杆，故弃用。
+    检测不到 accent 行时回退到实测常量。"""
     w, h, nch, buf = load_png(path)
     rows = []
     for y in range(300, 1300):
         cnt = 0
         for x in range(TRACK_X0, TRACK_X0 + TRACK_W, 4):
             r, g, b = px(buf, w, nch, x, y)
-            if abs(r - 61) < 60 and g > 170 and abs(b - 132) < 70 and g > r + 60:
+            green = abs(r - 61) < 60 and g > 170 and abs(b - 132) < 70 and g > r + 60
+            blue = abs(r - 47) < 55 and abs(g - 111) < 55 and b > 190 and b > g + 70
+            if green or blue:
                 cnt += 1
         if cnt >= 8:
-            rows.append(y)
+            rows.append((y, cnt))
     merged = []
-    for y in rows:
+    for y, cnt in rows:
+        # 蓝色 accent 也用于"100%"等数值文本，那些行 cnt 很小（<30）；
+        # 滑杆轨道横跨整条轨道，cnt 通常 ≥60。只保留长段，避免文字干扰。
         if merged and y - merged[-1][1] <= 8:
             merged[-1][1] = y
+            merged[-1][2] = max(merged[-1][2], cnt)
         else:
-            merged.append([y, y])
-    bands = [(a + b) // 2 for a, b in merged]
+            merged.append([y, y, cnt])
+    bands = [(a + b) // 2 for a, b, cnt in merged if cnt >= 50]
     if len(bands) == 2:
+        # 回写全局常量：让 set_slider(None) 等调用点用上动态检测的真实位置
+        global Y_SIZE_SEEK, Y_ALPHA_SEEK
+        Y_SIZE_SEEK, Y_ALPHA_SEEK = bands[0], bands[1]
         return bands
     # 回退：取距实测常量最近的带；凑不齐就用常量
     out = []

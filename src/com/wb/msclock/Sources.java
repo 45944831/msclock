@@ -91,21 +91,31 @@ public final class Sources {
     }
 
     public static int indexOf(String key) {
-        if (key == null) return -1;
-        for (int i = 0; i < ALL.length; i++) if (ALL[i].key.equals(key)) return i;
-        return -1;
+        return indexOf(ALL, key);
     }
 
     /** 结构性自检：key 唯一、device 位于 0 位、六个派生数组等长 */
     public static boolean consistent() {
-        if (ALL.length == 0 || !"device".equals(ALL[0].key)) return false;
-        if (KEYS.length != ALL.length || NAMES.length != ALL.length
-                || COLORS.length != ALL.length || KINDS.length != ALL.length
-                || URLS.length != ALL.length || DOMAINS.length != ALL.length) return false;
-        for (int i = 0; i < ALL.length; i++) {
-            if (indexOf(ALL[i].key) != i) return false;
-            if (!KEYS[i].equals(ALL[i].key) || !NAMES[i].equals(ALL[i].name)) return false;
+        return consistent(ALL, KEYS, NAMES, COLORS, KINDS, URLS, DOMAINS);
+    }
+
+    /** 纯函数形式：生产传派生数组，单测可构造错位/短数组覆盖失败分支。 */
+    public static boolean consistent(Source[] all, String[] keys, String[] names,
+                                     String[] colors, String[] kinds, String[] urls, String[] domains) {
+        if (all.length == 0 || !"device".equals(all[0].key)) return false;
+        if (keys.length != all.length || names.length != all.length
+                || colors.length != all.length || kinds.length != all.length
+                || urls.length != all.length || domains.length != all.length) return false;
+        for (int i = 0; i < all.length; i++) {
+            if (indexOf(all, all[i].key) != i) return false;
+            if (!keys[i].equals(all[i].key) || !names[i].equals(all[i].name)) return false;
         }
         return true;
+    }
+
+    private static int indexOf(Source[] all, String key) {
+        if (key == null) return -1;
+        for (int i = 0; i < all.length; i++) if (all[i].key.equals(key)) return i;
+        return -1;
     }
 }

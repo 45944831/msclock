@@ -5,11 +5,12 @@ cd "$(dirname "$0")"
 OUT="classes"
 rm -rf "$OUT" && mkdir -p "$OUT"
 
-echo "==> 编译 TimeMath / TimeBase + 测试"
+echo "==> 编译 TimeMath / TimeBase / TimeSyncCore + 测试"
 javac -encoding UTF-8 -d "$OUT" \
     ../../src/com/wb/msclock/TimeMath.java \
     ../../src/com/wb/msclock/TimeBase.java \
     ../../src/com/wb/msclock/Sources.java \
+    ../../src/com/wb/msclock/TimeSyncCore.java \
     TimeMathTest.java
 
 echo "==> 运行测试"

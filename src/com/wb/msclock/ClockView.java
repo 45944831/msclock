@@ -127,6 +127,9 @@ public class ClockView extends View {
         if (sec != lastSec) {
             lastSec = sec;
             fillHms(sec);
+            // 无障碍：自绘时钟默认读屏读不出内容；仅在秒变化时更新（避免每帧触发无障碍事件）
+            setContentDescription("当前时间 " + hms[0] + hms[1] + "时" + hms[3] + hms[4] + "分"
+                    + hms[6] + hms[7] + "秒");
         }
         float x = padH;
         float y = padV + baseline;

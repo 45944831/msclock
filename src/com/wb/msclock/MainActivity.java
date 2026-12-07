@@ -31,12 +31,14 @@ public class MainActivity extends Activity {
 
     private static final int BG = 0xFFF1F4F9;
     private static final int CARD = 0xFFFFFFFF;
-    private static final int BORDER = 0xFFE2E8F2;
+    private static final int BORDER = 0xFFD4DDEA;   // 加深：#E2E8F2 在白卡上对比度过低（约1.2:1）
     private static final int TEXT = 0xFF1B2330;
-    private static final int SUB = 0xFF6B7A90;
+    private static final int SUB = 0xFF54637A;      // 加深：#6B7A90 约4.2:1，未达正文 4.5:1
     private static final int BLUE = 0xFF2F6FED;
     private static final int SEL_BG = 0xFFEDF3FF;
-    private static final int GREEN = 0xFF12A150;
+    private static final int GREEN = 0xFF128542;    // 加深：#12A150 在白卡上偏亮
+    private static final int RED = 0xFFC42740;      // 加深：#D2364B 正文对比度不足
+    private static final int MUTED = 0xFF66748A;    // 占位/不可用态，白底对比度 4.74:1 达 WCAG AA
 
     // auto 为合成项，其余全部来自 Sources 单一数据源，不再复制维护
     private static final String[] ALL_KEYS = buildAllKeys();
@@ -53,8 +55,9 @@ public class MainActivity extends Activity {
     private static final int SCREEN_SETTINGS = 2;
     private int currentScreen = SCREEN_MAIN;
 
-    private LinearLayout mainView, sourcesView, settingsView;
-    private TextView tvBack, tvTitle;
+    private LinearLayout mainView, sourcesView, settingsView, header;
+    private View tvBack, helpBtn;
+    private TextView tvTitle;
     private ScrollView scroll;
     private android.widget.SeekBar sizeSeek, alphaSeek;
     private TextView tvSizeVal, tvAlphaVal;
@@ -187,16 +190,13 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(BG);
 
         // ---- 顶栏
-        LinearLayout header = new LinearLayout(this);
+        header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding((int) (10 * d), (int) (18 * d), (int) (10 * d), (int) (10 * d));
 
-        tvBack = new TextView(this);
-        tvBack.setText("‹");
-        tvBack.setTextColor(TEXT);
-        tvBack.setTextSize(30);
-        tvBack.setPadding((int) (10 * d), 0, (int) (18 * d), 0);
+        tvBack = UiKit.icon(this, UiKit.ICON_BACK, TEXT, 26, d, "返回主界面");
+        tvBack.setPadding((int) (10 * d), 0, (int) (14 * d), 0);
         tvBack.setVisibility(View.GONE);
         tvBack.setOnClickListener(v -> showMain());
         header.addView(tvBack);
@@ -208,14 +208,16 @@ public class MainActivity extends Activity {
         tvTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         header.addView(tvTitle);
 
-        TextView help = new TextView(this);
-        help.setText("ⓘ");
-        help.setTextColor(SUB);
-        help.setTextSize(17);
-        help.setPadding(0, 0, (int) (12 * d), 0);
-        help.setOnClickListener(v -> toast("悬浮窗长按 1 秒关闭\n拖动可移动位置"));
-        header.addView(help);
+        helpBtn = UiKit.icon(this, UiKit.ICON_INFO, SUB, 20, d, "使用帮助");
+        helpBtn.setPadding(0, 0, (int) (12 * d), 0);
+        helpBtn.setOnClickListener(v -> showHelp());
+        header.addView(helpBtn);
         root.addView(header);
+
+        // 无障碍：返回/帮助视觉尺寸小，用 TouchDelegate 把点击热区扩到 48dp。
+        // 布局完成后挂 delegate（此时各 view 已有 hitRect）。
+        // 暂时禁用以验证是否为滑杆回归根因
+        header.post(this::refreshHeaderTouchDelegates);
 
         // ---- 权限提示（仅文字提示；主按钮本身会引导授权）
         TextView perm = new TextView(this);
@@ -304,7 +306,7 @@ public class MainActivity extends Activity {
 
         // 失败明细（有源失败时可见）
         tvFail = bodyText("", 11);
-        tvFail.setTextColor(0xFFD2364B);
+        tvFail.setTextColor(RED);
         tvFail.setVisibility(View.GONE);
         mainView.addView(tvFail);
 
@@ -313,7 +315,7 @@ public class MainActivity extends Activity {
         mainToggleCard.setOrientation(LinearLayout.VERTICAL);
         mainToggleCard.setGravity(Gravity.CENTER);
         bgToggleOff = bg(BLUE, 16 * d, 0);
-        bgToggleOn = bg(0xFFD2364B, 16 * d, 0);
+        bgToggleOn = bg(RED, 16 * d, 0);
         mainToggleCard.setBackground(bgToggleOff);
         mainToggleCard.setPadding((int) (16 * d), (int) (16 * d), (int) (16 * d), (int) (16 * d));
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
@@ -323,7 +325,7 @@ public class MainActivity extends Activity {
         TextView tl = bodyText("显示时间 ›", 16);
         tl.setTextColor(Color.WHITE);
         mainToggleCard.addView(tl);
-        tvMainTime = bodyText("00:00:00.0", 26);
+        tvMainTime = bodyText("00:00:00.000", 26);
         tvMainTime.setTextColor(Color.WHITE);
         tvMainTime.setTypeface(Typeface.create("monospace", Typeface.BOLD));
         tvMainTime.setPadding(0, (int) (6 * d), 0, 0);
@@ -340,12 +342,14 @@ public class MainActivity extends Activity {
         adjust.setPadding((int) (16 * d), (int) (14 * d), (int) (12 * d), (int) (14 * d));
         adjust.addView(bodyText("手动微调", 15));
         adjust.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-        tvMainAdjust = bodyText("+0ms", 13);
+        tvMainAdjust = bodyText("+0ms · 点击归零", 13);
         tvMainAdjust.setTextColor(BLUE);
+        tvMainAdjust.setContentDescription("手动微调值，点击归零");
+        tvMainAdjust.setOnClickListener(v -> FloatingClockService.setManualMs(this, 0));
         adjust.addView(tvMainAdjust);
-        adjust.addView(pillButton("−", d, v -> FloatingClockService.setManualMs(
+        adjust.addView(pillButtonRepeat("−", d, () -> FloatingClockService.setManualMs(
                 this, FloatingClockService.manualMs - 1)));
-        adjust.addView(pillButton("+", d, v -> FloatingClockService.setManualMs(
+        adjust.addView(pillButtonRepeat("+", d, () -> FloatingClockService.setManualMs(
                 this, FloatingClockService.manualMs + 1)));
         mainView.addView(adjust);
 
@@ -372,8 +376,8 @@ public class MainActivity extends Activity {
         st.setTextColor(SUB);
         col.addView(st);
         entry.addView(col, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-        TextView more = bodyText("›", 22);
-        more.setTextColor(BORDER);
+        View more = UiKit.icon(this, UiKit.ICON_CHEVRON, MUTED, 20,
+                getResources().getDisplayMetrics().density, "进入");
         entry.addView(more);
         return entry;
     }
@@ -436,10 +440,7 @@ public class MainActivity extends Activity {
         nlp.leftMargin = (int) (8 * d);
         row.addView(name, nlp);
 
-        TextView radio = new TextView(this);
-        radio.setText("○");
-        radio.setTextSize(17);
-        radio.setTextColor(0xFFBFC9D8);
+        View radio = UiKit.icon(this, UiKit.ICON_RADIO_OFF, MUTED, 17, d, "未选中");
         radio.setTag("radio");
         row.addView(radio);
         card.addView(row);
@@ -453,7 +454,7 @@ public class MainActivity extends Activity {
         card.addView(t, tlp);
 
         TextView dev = bodyText("已校准: --", 11);
-        dev.setTextColor(0xFFBFC9D8);
+        dev.setTextColor(MUTED);
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         dlp.topMargin = (int) (4 * d);
@@ -481,6 +482,7 @@ public class MainActivity extends Activity {
         sizeCard.addView(sizeRow);
         sizeSeek = new android.widget.SeekBar(this);
         sizeSeek.setMax(150);                       // 50% ~ 200%
+        sizeSeek.setContentDescription("悬浮窗大小");
         sizeSeek.setProgress((int) ((FloatingClockService.scale - 0.5f) * 100));
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -517,6 +519,7 @@ public class MainActivity extends Activity {
         alphaCard.addView(alphaRow);
         alphaSeek = new android.widget.SeekBar(this);
         alphaSeek.setMax(100);                      // 30% ~ 100%
+        alphaSeek.setContentDescription("悬浮窗不透明度");
         alphaSeek.setProgress((int) ((FloatingClockService.alpha - 0.3f) / 0.7f * 100));
         alphaSeek.setLayoutParams(new LinearLayout.LayoutParams(sp));
         alphaSeek.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
@@ -617,6 +620,7 @@ public class MainActivity extends Activity {
         settingsView.setVisibility(View.GONE);
         tvTitle.setText("毫秒悬浮时钟");
         tvBack.setVisibility(View.GONE);
+        refreshHeaderTouchDelegates();
         if (scroll != null) scroll.post(() -> scroll.scrollTo(0, 0)); // 多屏共用滚动容器，切页回顶
         updateValues();
     }
@@ -628,6 +632,7 @@ public class MainActivity extends Activity {
         settingsView.setVisibility(View.GONE);
         tvTitle.setText("时间源");
         tvBack.setVisibility(View.VISIBLE);
+        header.post(this::refreshHeaderTouchDelegates);  // 等新可见性完成 layout 再取 hitRect
         if (scroll != null) scroll.post(() -> scroll.scrollTo(0, 0));
         // 用户主动打开时间源页＝明确要求看全量数据：强制补一次全量校时。
         // 只保留 5s 防抖防止来回切页刷请求；旧版 60s 门槛会让"刚打开就点进去"完全不刷新。
@@ -647,6 +652,7 @@ public class MainActivity extends Activity {
         settingsView.setVisibility(View.VISIBLE);
         tvTitle.setText("悬浮窗设置");
         tvBack.setVisibility(View.VISIBLE);
+        header.post(this::refreshHeaderTouchDelegates);
         if (scroll != null) scroll.post(() -> scroll.scrollTo(0, 0));
         updateValues();
     }
@@ -668,9 +674,10 @@ public class MainActivity extends Activity {
             View c = e.getValue();
             c.setBackground(bg(on ? SEL_BG : CARD, 14 * d, on ? BLUE : BORDER));
             View radio = c.findViewWithTag("radio");
-            if (radio instanceof TextView) {
-                ((TextView) radio).setText(on ? "●" : "○");
-                ((TextView) radio).setTextColor(on ? BLUE : 0xFFBFC9D8);
+            if (radio instanceof android.widget.ImageView) {
+                ((android.widget.ImageView) radio).setImageDrawable(
+                        UiKit.radioDrawable(on, BLUE, MUTED, d));
+                radio.setContentDescription(on ? "已选中" : "未选中");
             }
         }
     }
@@ -683,7 +690,7 @@ public class MainActivity extends Activity {
 
         // 与悬浮窗共用同一走时基准（含频偏补偿），避免长时间运行后两处显示分叉
         long bt = FloatingClockService.wallNow();
-        String mt = fmt(bt, 1);
+        String mt = fmtMs3(bt);
         if (!mt.equals(lastMainTime)) {
             lastMainTime = mt;
             tvMainTime.setText(mt);
@@ -731,7 +738,7 @@ public class MainActivity extends Activity {
                             dv.setTextColor(BLUE);
                         } else {
                             setTextIfChanged(dv, "已校准: --");
-                            dv.setTextColor(0xFFBFC9D8);
+                            dv.setTextColor(MUTED);
                         }
                     }
                     continue;
@@ -748,19 +755,19 @@ public class MainActivity extends Activity {
                     if (tv != null) setTextIfChanged(tv, "--:--:--.-");
                     if (dv != null) {
                         setTextIfChanged(dv, "不可用");
-                        dv.setTextColor(0xFFBFC9D8);
+                        dv.setTextColor(MUTED);
                     }
                 } else if (p != null && p.err != null) {
                     if (tv != null) setTextIfChanged(tv, "--:--:--.-");
                     if (dv != null) {
                         setTextIfChanged(dv, "✕ " + p.err);
-                        dv.setTextColor(0xFFD2364B);
+                        dv.setTextColor(RED);
                     }
                 } else {
                     if (tv != null) setTextIfChanged(tv, "--:--:--.-");
                     if (dv != null) {
                         setTextIfChanged(dv, "已校准: --");
-                        dv.setTextColor(0xFFBFC9D8);
+                        dv.setTextColor(MUTED);
                     }
                 }
             }
@@ -771,7 +778,8 @@ public class MainActivity extends Activity {
         setTextIfChanged(tvMainName, cardName(sel));
         setTextIfChanged(tvMainDomain, cardDomain(sel));
         String adj = (FloatingClockService.manualMs >= 0 ? "+" : "")
-                + FloatingClockService.manualMs + "ms";
+                + FloatingClockService.manualMs + "ms"
+                + (FloatingClockService.manualMs != 0 ? " · 点击归零" : "");
         if (!adj.equals(lastAdjust)) {
             lastAdjust = adj;
             tvMainAdjust.setText(adj);
@@ -798,14 +806,14 @@ public class MainActivity extends Activity {
                 // 断网由 NetworkCallback.onLost 即时置位，优先于"上次校时成功"的旧状态，
                 // 否则断网后界面会一直显示"✓ 已同步"，用户以为还在正常工作
                 st = "未连接网络";
-                stColor = 0xFFD2364B;
+                stColor = RED;
             } else if (synced) {
                 st = "✓ 已同步";
                 stColor = GREEN;
             } else if (r != null) {
                 // 分级文案：未连接网络 / 全部源超时 / 域名解析失败 / SSL 失败
                 st = r.text;
-                stColor = 0xFFD2364B;
+                stColor = RED;
             } else if (FloatingClockService.usingCachedOffset) {
                 st = "缓存校准 · 校时中";
                 stColor = SUB;
@@ -926,7 +934,9 @@ public class MainActivity extends Activity {
         } else {
             startService(i);
         }
-        toast("悬浮时钟已开启");
+        // 用非模态 Toast 做即时手势引导：模态 Dialog 会拦截用户/自动化测试的后续点击，
+        // 完整说明放在用户主动点击的 ⓘ 帮助页里。
+        toast("已开启 · 拖动移动 / 捏合缩放 / 长按约1秒关闭\n完整帮助见右上角 ⓘ");
     }
 
     /** 关闭悬浮钟（可由按钮或外部 intent cmd=stop 调用） */
@@ -953,6 +963,76 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ------------------------------------------------------------ 帮助与引导
+    /** 完整帮助页：取代原来一闪而过的 Toast，四种手势一次讲清 */
+    private void showHelp() {
+        String msg = "【悬浮窗手势】\n"
+                + "· 单击：打开本应用\n"
+                + "· 拖动：移动位置，松手自动吸附边缘\n"
+                + "· 双指捏合：缩放大小\n"
+                + "· 长按约 1 秒：关闭悬浮时钟\n\n"
+                + "【时间源】\n"
+                + "默认综合 14 个网络源加权校时，可在「时间源」指定单一平台。\n"
+                + "断网时会明确提示，不会误报「已同步」。\n\n"
+                + "【省电】\n"
+                + "设置中关闭「显示毫秒」进入秒级模式，熄屏自动暂停刷新。";
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("使用帮助")
+                .setMessage(msg)
+                .setPositiveButton("知道了", null)
+                .show();
+    }
+
+    /**
+     * 依当前可见性重建顶栏热区。返回按钮在 MAIN 页 GONE，需在切到子页后重新挂 delegate。
+     * 一个父容器只能挂一个 delegate，故用组合 delegate 同时覆盖返回与帮助。
+     */
+    private void refreshHeaderTouchDelegates() {
+        if (header == null) return;
+        float d = getResources().getDisplayMetrics().density;
+        android.view.TouchDelegate helpD = makeTouchDelegate(header, helpBtn, 48, d);
+        android.view.TouchDelegate backD = makeTouchDelegate(header, tvBack, 48, d);
+        android.view.TouchDelegate[] list = (backD == null)
+                ? new android.view.TouchDelegate[]{helpD}
+                : new android.view.TouchDelegate[]{backD, helpD};
+        header.setTouchDelegate(new MultiTouchDelegate(list, helpBtn));
+    }
+
+    /** 为单个子 view 构造扩展到 minDp 见方的 TouchDelegate（不改变布局尺寸） */
+    private static android.view.TouchDelegate makeTouchDelegate(
+            ViewGroup parent, View child, float minDp, float d) {
+        if (child.getVisibility() != View.VISIBLE) return null;
+        android.graphics.Rect rect = new android.graphics.Rect();
+        child.getHitRect(rect);
+        int minPx = Math.round(minDp * d);
+        int cx = (rect.left + rect.right) / 2;
+        int cy = (rect.top + rect.bottom) / 2;
+        int half = Math.max(minPx / 2, Math.max(rect.width(), rect.height()) / 2);
+        rect.left = cx - half;
+        rect.right = cx + half;
+        rect.top = cy - half;
+        rect.bottom = cy + half;
+        return new android.view.TouchDelegate(rect, child);
+    }
+
+    /** 组合多个 TouchDelegate：ViewGroup 只能挂一个 delegate，这里按触摸事件逐个转发 */
+    private static final class MultiTouchDelegate extends android.view.TouchDelegate {
+        private final android.view.TouchDelegate[] delegates;
+
+        MultiTouchDelegate(android.view.TouchDelegate[] delegates, View anchor) {
+            super(new android.graphics.Rect(), anchor);
+            this.delegates = delegates;
+        }
+
+        @Override
+        public boolean onTouchEvent(android.view.MotionEvent event) {
+            for (android.view.TouchDelegate d : delegates) {
+                if (d.onTouchEvent(event)) return true;
+            }
+            return false;
+        }
+    }
+
     // ------------------------------------------------------------ 工具
     private String cardName(String key) {
         if ("auto".equals(key)) return "综合";
@@ -976,6 +1056,12 @@ public class MainActivity extends Activity {
         return TimeMath.formatClock(ms, decimals >= 1, offsetSec);
     }
 
+    /** 主界面大钟用完整 3 位毫秒，兑现「毫秒悬浮时钟」的产品承诺 */
+    private static String fmtMs3(long ms) {
+        int offsetSec = java.util.TimeZone.getDefault().getOffset(ms) / 1000;
+        return TimeMath.formatClockMs3(ms, offsetSec);
+    }
+
     // 以下工具方法均委托给无状态 UiKit，保持 MainActivity 调用点不变、行为一致
     private TextView sectionLabel(String s) {
         return UiKit.sectionLabel(this, TEXT, s, getResources().getDisplayMetrics().density);
@@ -987,6 +1073,10 @@ public class MainActivity extends Activity {
 
     private TextView pillButton(String s, float d, View.OnClickListener l) {
         return UiKit.pillButton(this, TEXT, s, d, l);
+    }
+
+    private TextView pillButtonRepeat(String s, float d, Runnable action) {
+        return UiKit.pillButtonRepeat(this, TEXT, s, d, action);
     }
 
     private GradientDrawable bg(int color, float radius, int strokeColor) {

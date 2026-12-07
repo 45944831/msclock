@@ -16,9 +16,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: 运行 TimeMath 单测
+      - name: 运行 JVM 单测（含协议 fixture 回放与状态机）
         working-directory: tests/jvm
         run: bash run_tests.sh
+      - name: 追踪矩阵校验
+        run: python tests/test_traceability.py
+      - name: 静态安全与无障碍审计
+        run: python tests/test_static_audit.py
 
   build-apk:
     name: 手工链构建 APK
@@ -50,6 +54,8 @@ jobs:
           cp -f "../毫秒悬浮时钟.apk" "./毫秒悬浮时钟.apk"
           test -f "毫秒悬浮时钟.apk"
           echo "APK 大小: $(stat -c%s '毫秒悬浮时钟.apk') bytes"
+      - name: 可复现构建校验（内容级摘要 + 签名指纹）
+        run: python tests/test_repro_build.py
       - uses: actions/upload-artifact@v4
         with:
           name: msclock-apk

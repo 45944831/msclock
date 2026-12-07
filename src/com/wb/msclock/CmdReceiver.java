@@ -33,6 +33,13 @@ public class CmdReceiver extends BroadcastReceiver {
         } else if ("stop".equals(cmd)) {
             FloatingClockService.userClosed = true;
             c.stopService(new Intent(c, FloatingClockService.class));
+        } else if ("reset".equals(cmd)) {
+            // 测试隔离用：清空全部持久化状态（外观/位置/校时/微调/时间源），
+            // 让每个测试套件从相同基线启动。仍受 DUMP 权限保护，普通应用无法调用。
+            c.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().clear().apply();
+            c.getSharedPreferences("msclock_ui", Context.MODE_PRIVATE).edit().clear().apply();
+            FloatingClockService.userClosed = true;
+            c.stopService(new Intent(c, FloatingClockService.class));
         }
     }
 }

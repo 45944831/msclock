@@ -23,7 +23,7 @@ def op():
 
 
 def open_perm():
-    sh(["shell", "am", "force-stop", "com.weaknet.app"])
+    sh(["shell", "am", "force-stop", "com.wb.msclock"])
     sh(["shell", "am", "start", "-a", "android.settings.MANAGE_APP_OVERLAY_PERMISSION",
         "-d", "package:" + PKG])
     time.sleep(2)

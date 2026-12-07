@@ -1,6 +1,9 @@
 package com.wb.msclock;
 
+import java.text.SimpleDateFormat;
 import java.util.Arrays;
+import java.util.Locale;
+import java.util.TimeZone;
 
 /**
  * 校时纯算法集合：不依赖任何 Android API，可在 JVM 上直接单测。
@@ -199,6 +202,84 @@ public final class TimeMath {
     }
 
     /**
+     * NTP 应答头合法性校验（纯函数，可在 JVM 单测覆盖）。
+     * 把原先内联在 TimeSync.ntpOnce 的门限判断抽到这里，保证测试的就是线上逻辑。
+     *
+     * @param buf               48 字节 NTP 应答包
+     * @param rootDelayMax      根延迟上限（ms）
+     * @param rootDispersionMax 根离散上限（ms）
+     * @param serverResponseMax 服务器处理时延 t3−t2 上限（ms）
+     * @param referenceEpochMs  参考时刻，用于消除 NTP era 歧义
+     * @return 应答头合法返回 true；长度不足 / mode/li/stratum 异常 / 质量门限超限均返回 false
+     */
+    public static boolean validNtpPacket(byte[] buf, double rootDelayMax,
+                                         double rootDispersionMax, double serverResponseMax,
+                                         long referenceEpochMs) {
+        if (buf == null || buf.length < 48) return false;
+        int b0 = buf[0] & 0xFF;
+        int mode = b0 & 0x07;
+        int li = (b0 >> 6) & 0x03;
+        int stratum = buf[1] & 0xFF;
+        // mode=4 为服务器应答；li=3 表示未同步；stratum 0/16+ 无效
+        if (mode != 4 || li == 3 || stratum == 0 || stratum > 15) return false;
+        double rootDelay = ntpFixedToMs(buf, 4);
+        double rootDispersion = ntpFixedToMs(buf, 8);
+        if (rootDelay > rootDelayMax || rootDispersion > rootDispersionMax) return false;
+        double t2 = ntpTsToMs(buf, 32, referenceEpochMs);
+        double t3 = ntpTsToMs(buf, 40, referenceEpochMs);
+        // t2/t3 必须为正、顺序正确、服务器处理时延在门限内
+        if (t2 <= 0 || t3 <= 0 || t3 < t2 || t3 - t2 > serverResponseMax) return false;
+        return true;
+    }
+
+    /**
+     * HTTP Date 秒级精度的区间构造（纯函数）：真值落在 [D, D+1000)，
+     * 请求发出于 e0、响应到达于 e1，故 offset ∈ [D−e1, D+1000−e0]。
+     */
+    public static double[] dateInterval(long dateMs, double e0, double e1) {
+        return new double[]{dateMs - e1, dateMs + 1000.0 - e0};
+    }
+
+    /**
+     * 从 mtop.common.getTimestamp 响应体中提取毫秒时间戳（纯函数，供协议 fixture 回放）。
+     * 兼容 {@code "t":"1796615868212"} 与 {@code "t":1796615868212} 两种写法，
+     * 只接受 10~16 位十进制数字，避免把其它同名字段误当作时间戳。
+     *
+     * @return 解析出的时间戳；未找到或格式不合法返回 null
+     */
+    public static Long parseMsTimestamp(String body) {
+        if (body == null) return null;
+        int i = body.indexOf("\"t\"");
+        if (i < 0) return null;
+        int c = body.indexOf(':', i + 3);
+        if (c < 0) return null;
+        int j = c + 1;
+        while (j < body.length() && Character.isWhitespace(body.charAt(j))) j++;
+        boolean quoted = j < body.length() && body.charAt(j) == '"';
+        if (quoted) j++;
+        int start = j;
+        while (j < body.length() && body.charAt(j) >= '0' && body.charAt(j) <= '9') j++;
+        int digits = j - start;
+        if (digits < 10 || digits > 16) return null;
+        if (quoted && (j >= body.length() || body.charAt(j) != '"')) return null;
+        // digits 已限定 10~16 且全为十进制数字，Long.parseLong 不会溢出
+        return Long.parseLong(body.substring(start, j));
+    }
+
+    /** HTTP Date 头（IMF-fixdate，RFC 7231）解析为 epoch ms；无法解析返回 -1 */
+    public static long parseHttpDate(String value) {
+        if (value == null) return -1L;
+        try {
+            SimpleDateFormat f = new SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US);
+            f.setTimeZone(TimeZone.getTimeZone("GMT"));
+            f.setLenient(false);
+            return f.parse(value.trim()).getTime();
+        } catch (Exception e) {
+            return -1L;
+        }
+    }
+
+    /**
      * 无 Calendar / String.format 的本地时间格式化，固定 8 或 10 字符。
      * from MainActivity.fmt —— 抽到此处以便 JVM 单测覆盖时区/跨日/毫秒进位。
      */
@@ -206,6 +287,36 @@ public final class TimeMath {
         char[] b = new char[withTenths ? 10 : 8];
         writeClock(b, 0, ms, withTenths, tzOffsetSeconds);
         return new String(b);
+    }
+
+    /**
+     * 完整毫秒格式 HH:MM:SS.mmm（固定 12 字符），供主界面大钟兑现"毫秒时钟"承诺。
+     * 与 ClockView 的 3 位毫秒一致；无 String.format 以免 locale/分配开销。
+     */
+    public static String formatClockMs3(long ms, int tzOffsetSeconds) {
+        char[] b = new char[12];
+        writeClockMs3(b, 0, ms, tzOffsetSeconds);
+        return new String(b);
+    }
+
+    /** 把 HH:MM:SS.mmm 写入调用方缓冲（零分配），长度至少 12 */
+    public static void writeClockMs3(char[] b, int off, long ms, int tzOffsetSeconds) {
+        long sec = Math.floorDiv(ms, 1000L);
+        int milli = (int) (ms - sec * 1000L);
+        int sod = (int) Math.floorMod(sec + tzOffsetSeconds, 86400L);
+        int hh = sod / 3600, mm = (sod % 3600) / 60, ss = sod % 60;
+        b[off]      = (char) ('0' + hh / 10);
+        b[off + 1]  = (char) ('0' + hh % 10);
+        b[off + 2]  = ':';
+        b[off + 3]  = (char) ('0' + mm / 10);
+        b[off + 4]  = (char) ('0' + mm % 10);
+        b[off + 5]  = ':';
+        b[off + 6]  = (char) ('0' + ss / 10);
+        b[off + 7]  = (char) ('0' + ss % 10);
+        b[off + 8]  = '.';
+        b[off + 9]  = (char) ('0' + milli / 100);
+        b[off + 10] = (char) ('0' + (milli / 10) % 10);
+        b[off + 11] = (char) ('0' + milli % 10);
     }
 
     /**

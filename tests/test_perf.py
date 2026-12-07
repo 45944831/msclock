@@ -106,7 +106,7 @@ def main():
     print("=== 性能与稳定性 %s ===" % time.strftime("%H:%M:%S"))
     sh(["shell", "logcat", "-c"])
     sh(["shell", "logcat", "-b", "crash", "-c"])
-    sh(["shell", "am", "force-stop", "com.weaknet.app"])
+    sh(["shell", "am", "force-stop", "com.wb.msclock"])
     sh(["shell", "am", "force-stop", PKG]); time.sleep(1)
     sh(["shell", "am", "start", "-W", "-n", PKG + "/.MainActivity"]); time.sleep(3)
     ok = D.ensure_overlay(); time.sleep(2)

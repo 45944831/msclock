@@ -277,9 +277,8 @@ def main():
     reasons = any(x in lc for x in ("域名解析失败", "连接超时", "连接失败", "网络错误", "无有效响应"))
     rec("N09 断网失败弹窗", got_fail, "dim=%s" % got_fail)
     rec("N10 失败原因逐源可见", reasons and "(" in lc, "log原因=%s" % reasons)
-    # 断网时仍可开启悬浮钟（先关掉失败弹窗）
-    U.back(); time.sleep(1.2)
-    bt = U.toggle_top()
+    # 断网时仍可开启悬浮钟（先稳健关掉失败弹窗回到主界面）
+    bt = U.back_to_main()
     if bt > 0:
         U.main_toggle(bt); time.sleep(2.5)
     rec("N11 断网仍可开启悬浮钟", D.service_running() and D.overlay_frame() is not None,

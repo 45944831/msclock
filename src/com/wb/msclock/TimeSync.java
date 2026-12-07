@@ -17,8 +17,6 @@ import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * 多源校时。
@@ -174,8 +172,6 @@ public class TimeSync {
         return (int) Long.parseLong(hex.substring(1), 16) | 0xFF000000;
     }
 
-    private static final Pattern T_PATTERN = Pattern.compile("\"t\"\\s*:\\s*\"?(\\d{10,16})\"?");
-
     // ------------------------------------------------------------ 主入口
     /** 快校时使用的源数 */
     public static final int FAST_SOURCES = 3;
@@ -294,18 +290,16 @@ public class TimeSync {
         if (p == null || p.name == null) return;
         Health h = healthOf(p.name);
         synchronized (h) {
-            h.successRate = h.successRate * 0.8 + (p.ok ? 1.0 : 0.0) * 0.2;
+            h.successRate = TimeSyncCore.updatedSuccessRate(h.successRate, p.ok);
             if (p.ok) {
-                h.uncEma = h.uncEma * 0.8 + p.unc * 0.2;
+                h.uncEma = TimeSyncCore.updatedUncEma(h.uncEma, p.unc);
                 h.failStreak = 0;
                 h.backoffUntil = 0;
             } else if (!p.optional) {
                 h.failStreak++;
-                if (h.failStreak >= 3) {
-                    // 30s → 60s → 120s → 240s → 480s，上限 10min
-                    long ms = Math.min(600_000L, 30_000L << Math.min(h.failStreak - 3, 4));
-                    h.backoffUntil = SystemClock.elapsedRealtime() + ms;
-                }
+                // 30s → 60s → 120s → 240s → 480s，上限 10min；纯函数在 JVM 单测覆盖
+                h.backoffUntil = SystemClock.elapsedRealtime()
+                        + TimeSyncCore.nextBackoffMs(h.failStreak);
             }
         }
     }
@@ -323,39 +317,28 @@ public class TimeSync {
      * 候选不足时用默认三源补齐，保证任何情况下都有 n 个源。
      */
     private static int[] pickFastSources(int n) {
-        long now = SystemClock.elapsedRealtime();
-        List<Integer> cand = new ArrayList<>();
+        int[] tmp = new int[KEYS.length - 1];
+        int m = 0;
         for (int i = 1; i < KEYS.length; i++) {
-            if ("none".equals(KINDS[i])) continue;
-            if (isOptionalKind(i)) continue;              // 可选源不进快校
+            if ("none".equals(KINDS[i]) || isOptionalKind(i)) continue;
+            tmp[m++] = i;
+        }
+        int[] candidates = java.util.Arrays.copyOf(tmp, m);
+        double[] scores = new double[KEYS.length];
+        long[] backoff = new long[KEYS.length];
+        for (int i = 1; i < KEYS.length; i++) {
+            scores[i] = healthScore(i);
             Health h = HEALTH.get(NAMES[i]);
-            if (h != null && h.backoffUntil > now) continue;   // 退避中，跳过
-            cand.add(i);
+            if (h != null) {
+                synchronized (h) { backoff[i] = h.backoffUntil; }
+            }
         }
-        // 分数四舍五入到两位再比，避免浮点误差打乱同分时的稳定顺序
-        cand.sort((a, b) -> {
-            int c = Double.compare(
-                    Math.round(healthScore(b) * 100), Math.round(healthScore(a) * 100));
-            return c != 0 ? c : Integer.compare(a, b);
-        });
-        int[] out = new int[n];
-        int cnt = 0;
-        for (int i = 0; i < cand.size() && cnt < n; i++) out[cnt++] = cand.get(i);
-        // 补齐：退避导致候选不足时，仍用默认三源（宁可试一次也不要空转）
-        String[] fallback = {"taobao", "tmall", "ntp"};
-        for (int f = 0; f < fallback.length && cnt < n; f++) {
-            int i = indexOf(fallback[f]);
-            if (i < 0) continue;
-            boolean dup = false;
-            for (int k = 0; k < cnt; k++) if (out[k] == i) { dup = true; break; }
-            if (!dup) out[cnt++] = i;
-        }
-        if (cnt < n) {
-            int[] shrink = new int[cnt];
-            System.arraycopy(out, 0, shrink, 0, cnt);
-            return shrink;
-        }
-        return out;
+        String[] fb = {"taobao", "tmall", "ntp"};
+        int[] fallback = new int[fb.length];
+        for (int f = 0; f < fb.length; f++) fallback[f] = indexOf(fb[f]);
+        // 排序/退避过滤/补齐全部在纯函数中，JVM 单测覆盖的就是线上逻辑
+        return TimeSyncCore.pickFastSources(n, candidates, scores, backoff,
+                SystemClock.elapsedRealtime(), fallback);
     }
 
     /** 单源探测：选中某个时间源时使用，避免整轮全量扫描 */
@@ -400,103 +383,41 @@ public class TimeSync {
     }
 
     private static void finalizeResult(Result r, boolean full) {
-        // 缓存 Date 头已在 probeDate 内用「跨秒采样的 Date 是否变化」前置检测；
-        // 这里不再以 NTP 为唯一基准做 ±2s 硬剔除——那会让一个离群 NTP 误杀全部好源。
-        // 仅对与全局中位数偏差超过 2s 的源放大不确定度（降权），保留兜底但不破坏合成。
-        int okCnt = 0;
-        double[] offs = new double[r.list.size()];
-        for (Probe p : r.list) if (p.ok) offs[okCnt++] = p.offset;
-        if (okCnt >= 3) {
-            double[] sorted = java.util.Arrays.copyOf(offs, okCnt);
-            java.util.Arrays.sort(sorted);
-            double median = sorted[okCnt / 2];
-            for (Probe p : r.list) {
-                if (!p.ok) continue;
-                double dev = Math.abs(p.offset - median);
-                if (p.optional && dev > 200) {
-                    // 系统级时间源可能与真实时间脱节（Android 每约 18h 才同步一次网络时间，
-                    // 实测见过 -434ms），偏差过大时直接剔除，绝不能让它污染合成结果。
-                    p.ok = false;
-                    p.err = "与综合值偏差过大";
-                    android.util.Log.d("MSClock", "可选源剔除(偏差" + (long) dev + "ms): " + p.name);
-                    continue;
-                }
-                if (dev > 2000) {
-                    p.unc = Math.max(p.unc * 8.0, 1000.0);
-                    android.util.Log.d("MSClock", "离群源降权(中位数基准): " + p.name);
-                }
+        // 判定逻辑全部在 TimeSyncCore（纯 JVM，可单测）；这里只做视图转换与决策应用。
+        List<TimeSyncCore.ProbeView> views = new ArrayList<>(r.list.size());
+        for (Probe p : r.list) views.add(new TimeSyncCore.ProbeView(
+                p.name, p.offset, p.unc, p.ok, p.optional, p.err));
+        TimeSyncCore.State s = TimeSyncCore.finalizeState(views, r.total, full,
+                full ? KEYS.length - 1 : FAST_SOURCES);
+        for (int k = 0; k < r.list.size(); k++) {
+            Probe p = r.list.get(k);
+            TimeSyncCore.Decision d = s.decisions.get(k);
+            if (d.reject) {
+                p.ok = false;
+                p.err = "与综合值偏差过大";
+                android.util.Log.d("MSClock", "可选源剔除: " + p.name);
+            } else if (d.downweight) {
+                p.unc = Math.max(p.unc * 8.0, 1000.0);
+                android.util.Log.d("MSClock", "离群源降权(中位数基准): " + p.name);
             }
         }
-        int okCount = 0, optFail = 0;
-        int networkOkCount = 0;
-        int nTimeout = 0, nDns = 0, nSsl = 0;
-        StringBuilder dbg = new StringBuilder();
-        StringBuilder fail = new StringBuilder();
-        for (Probe p : r.list) {
-            if (p.ok) {
-                okCount++;
-                if (!p.optional) networkOkCount++;
-                dbg.append(p.name).append(String.format(" %+.0f±%.0fms; ", p.offset, p.unc));
-            } else {
-                String e = p.err == null ? "失败" : p.err;
-                dbg.append(p.name).append("(").append(e).append("); ");
-                if (p.optional) {
-                    // GNSS 室内无信号、系统时间未同步都属正常：不计入总数，也不进失败明细，
-                    // 否则用户会看到"未通过: GNSS授时"这种无从处理的提示
-                    optFail++;
-                } else {
-                    fail.append(p.name).append("(").append(e).append(") ");
-                    if (e.contains("超时")) {
-                        nTimeout++;
-                    } else if (e.contains("解析")) {
-                        nDns++;
-                    } else if (e.contains("SSL")) {
-                        nSsl++;
-                    }
-                }
-            }
-        }
-        if (optFail > 0) r.total = Math.max(1, r.total - optFail);
-        r.okCount = okCount;
-        r.networkOk = networkOkCount > 0;   // 等价于 TimeMath.hasNetworkSuccess(ok[], optional[])
-        r.ok = okCount > 0;
+        r.total = s.total;
+        r.okCount = s.okCount;
+        r.networkOk = s.networkOk;
+        r.ok = s.ok;
+        r.offset = s.offset;
+        r.failKind = s.failKind;
+        r.text = s.text;
         // 全量总是刷新明细；快校成功时也刷新，避免上一轮全量失败的红字在恢复后残留
-        if (full || r.ok) lastFailText = fail.toString().trim();
-        android.util.Log.d("MSClock", "校时" + (full ? "" : "快") + ": " + dbg);
-        if (!r.ok) {
-            // 分级文案：让用户知道该开网络、查 DNS 还是等接口恢复，而不是一句笼统的"请检查网络"
-            int judged = Math.max(1, r.total);
-            if (nDns * 2 > judged) {
-                r.failKind = FAIL_DNS;
-                r.text = "域名解析失败 · 检查 DNS/VPN";
-            } else if (nSsl * 2 > judged) {
-                r.failKind = FAIL_SSL;
-                r.text = "SSL 握手失败 · 检查代理/证书";
-            } else if (nTimeout * 2 > judged) {
-                r.failKind = FAIL_TIMEOUT;
-                r.text = "全部源超时 · 网络可能被限制";
-            } else {
-                r.failKind = FAIL_OTHER;
-                r.text = "同步失败，请检查网络";
-            }
-            return;
-        }
-        r.offset = combine(r.list);
-        Probe ntp = null;
-        for (Probe p : r.list) if (p.ok && "阿里云NTP".equals(p.name)) ntp = p;
-        int total = r.total > 0 ? r.total : (full ? KEYS.length - 1 : FAST_SOURCES);
-        // NTP 失败时用综合值兜底，避免快校只显示"已同步 2/3 源"却没有偏差
-        double ref = ntp != null ? ntp.offset : r.offset;
-        if (r.networkOk) {
-            r.text = String.format("已同步 %d/%d 源 · 本机%s %.0fms",
-                    okCount, total, ref >= 0 ? "慢" : "快", Math.abs(ref));
-        } else {
-            // 仅靠系统缓存时间(sysnet/gnss)成功：时间可用但未真正联网校时，
-            // 必须明确告知用户，不能显示"已同步 X 源"造成误导。
-            r.text = String.format("网络不可用 · 仅用系统缓存时间（本机%s %.0fms）",
-                    ref >= 0 ? "慢" : "快", Math.abs(ref));
-            r.failKind = FAIL_NO_NETWORK;
-        }
+        if (full || r.ok) lastFailText = s.failText;
+        android.util.Log.d("MSClock", "校时" + (full ? "" : "快") + ": " + s.debugText);
+        if (!r.ok) return;
+        // 机读校时结果：供自动化准确度测试解析（offset = 本机相对真值偏差，正=本机慢）。
+        // 格式固定为 [ACCURACY] offset=<ms> ok=<bool> network=<bool> sources=<n>，
+        // logcat -s MSClock 即可提取，避免靠截图像素猜毫秒。
+        android.util.Log.d("MSClock", String.format(
+                "[ACCURACY] offset=%.1f ok=%b network=%b sources=%d",
+                r.offset, r.ok, r.networkOk, r.okCount));
     }
 
     private static Probe failed(int i, String err) {
@@ -594,9 +515,10 @@ public class TimeSync {
                 String body = readAll(c);   // 读完并关流 → 底层连接可复用
                 poisoned = false;
                 long e1 = SystemClock.elapsedRealtime();
-                Matcher m = T_PATTERN.matcher(body);
-                if (!m.find()) continue;
-                double server = Double.parseDouble(m.group(1));
+                // 协议解析抽到 TimeMath，真实响应样本由 JVM fixture 回放覆盖
+                Long serverMs = TimeMath.parseMsTimestamp(body);
+                if (serverMs == null) continue;
+                double server = serverMs.doubleValue();
                 double rtt = e1 - e0;
                 double off = server - (e0 + e1) / 2.0 - wallGap();
                 if (rtt < bestRtt) {
@@ -681,8 +603,10 @@ public class TimeSync {
                 if (firstDate < 0) firstDate = dateMs;
                 if (dateMs != firstDate) allSame = false;
                 // Date 只有秒级精度：真值落在 [D, D+1000) 内，且响应头生成时刻在 [e0, e1] 之间
-                lo[n] = dateMs - e1;
-                hi[n] = dateMs + 1000 - e0;
+                // 区间构造抽到 TimeMath.dateInterval，由 JVM 单测覆盖
+                double[] iv = TimeMath.dateInterval(dateMs, e0, e1);
+                lo[n] = iv[0];
+                hi[n] = iv[1];
                 minRtt = Math.min(minRtt, rtt);
                 n++;
                 low = Math.max(low, lo[n - 1]);
@@ -850,17 +774,12 @@ public class TimeSync {
             DatagramPacket pkt = new DatagramPacket(buf, buf.length);
             s.receive(pkt);
             long e4 = SystemClock.elapsedRealtime();
-            int b0 = buf[0] & 0xFF;
-            int mode = b0 & 0x07;
-            int li = (b0 >> 6) & 0x03;
-            int stratum = buf[1] & 0xFF;
-            if (mode != 4 || li == 3 || stratum == 0 || stratum > 15) return null;
-            double rootDelay = readNtpFixed(buf, 4);
-            double rootDispersion = readNtpFixed(buf, 8);
-            if (rootDelay > NTP_ROOT_DELAY_MAX || rootDispersion > NTP_ROOT_DISPERSION_MAX) return null;
-            double t2 = readNtpTs(buf, 32);   // 服务器收到请求的时刻
-            double t3 = readNtpTs(buf, 40);   // 服务器发出应答的时刻
-            if (t2 <= 0 || t3 <= 0 || t3 < t2 || t3 - t2 > NTP_SERVER_RESPONSE_MAX) return null;
+            // 应答头门限校验抽到 TimeMath.validNtpPacket，由 JVM 单测覆盖畸形包/门限边界
+            long refMs = System.currentTimeMillis();
+            if (!TimeMath.validNtpPacket(buf, NTP_ROOT_DELAY_MAX,
+                    NTP_ROOT_DISPERSION_MAX, NTP_SERVER_RESPONSE_MAX, refMs)) return null;
+            double t2 = TimeMath.ntpTsToMs(buf, 32, refMs);   // 服务器收到请求的时刻
+            double t3 = TimeMath.ntpTsToMs(buf, 40, refMs);   // 服务器发出应答的时刻
             double rtt = e4 - e1;
             // 单调域先相减，gap 在 probeNtp 收集齐后统一减一次
             double offMono = (t2 + t3) / 2.0 - (e1 + e4) / 2.0;
@@ -870,43 +789,6 @@ public class TimeSync {
         } finally {
             if (s != null) s.close();
         }
-    }
-
-    /** 读取 NTP 32 位定点秒（16.16），换算成毫秒（复用可单测的 TimeMath） */
-    private static double readNtpFixed(byte[] buf, int off) {
-        return TimeMath.ntpFixedToMs(buf, off);
-    }
-
-    /** 读取 NTP 64 位时间戳（1900 起秒 + 2^-32 分数），换算成 Unix epoch 毫秒 */
-    private static double readNtpTs(byte[] buf, int off) {
-        return TimeMath.ntpTsToMs(buf, off);
-    }
-
-    /**
-     * 以 NTP 为基准剔除离群源（NTP 缺席时用中位数做参考，防单个离群源
-     * 把好源全部踢出），再按精度加权。
-     */
-    private static double combine(List<Probe> list) {
-        List<Probe> valid = new ArrayList<>();
-        for (Probe p : list) if (p.ok) valid.add(p);
-        if (valid.isEmpty()) return 0;
-        double[] offs = new double[valid.size()];
-        double[] uncs = new double[valid.size()];
-        double ref = 0;
-        Probe ntp = null;
-        for (int i = 0; i < valid.size(); i++) {
-            Probe p = valid.get(i);
-            offs[i] = p.offset;
-            uncs[i] = p.unc;
-            if ("阿里云NTP".equals(p.name)) ntp = p;
-        }
-        if (ntp != null) {
-            ref = ntp.offset;
-        } else {
-            // NTP 缺席用中位数，避免单个离群源成为参考（逻辑在 TimeMath，可被单测覆盖）
-            ref = TimeMath.median(offs, offs.length);
-        }
-        return TimeMath.weightedCombine(offs, uncs, ref, 350.0);
     }
 
     // ------------------------------------------------------------ 工具

@@ -45,8 +45,7 @@ def main():
     seeks = on_settings(bt)
     rec("A00 设置页渲染", len(seeks) == 2, str(seeks))
     D.tap_reset(); time.sleep(1.3)
-    U.back()
-    bt = U.toggle_top()
+    bt = U.back_to_main()
     U.main_toggle(bt); time.sleep(3)
     f = D.overlay_frame(); a = D.window_alpha()
     rec("A01 恢复默认并启动(100%/100%)", f is not None and abs(f[0] - 634) < 25 and a and a > 0.98,
@@ -58,19 +57,19 @@ def main():
     seeks = on_settings(bt)
     rec("A02 移开悬浮窗后可进入设置页", len(seeks) == 2 and abs(seeks[0] - 471) < 30, str(seeks))
 
-    # 3) 大小 50/100/200/60
+    # 3) 大小 50/100/200/60（用动态检测到的滑杆 y，兼容主题 accent 从绿改蓝）
     res = {}
     for ratio, tag in [(0.0, "50"), (50 / 150, "100"), (1.0, "200"), (10 / 150, "60")]:
-        U.set_slider(U.Y_SIZE, ratio)
+        U.set_slider(seeks[0], ratio)
         f = D.overlay_frame(); res[tag] = f[0] if f else -1
     rec("A03 大小 50/100/200/60% 生效",
         abs(res["50"] - 317) < 25 and abs(res["100"] - 634) < 25
         and abs(res["200"] - 1056) < 70 and res["200"] <= 1080 and abs(res["60"] - 380) < 25, str(res))
 
     # 4) 透明度
-    U.set_slider(U.Y_ALPHA, 1.0); a100 = D.window_alpha()
-    U.set_slider(U.Y_ALPHA, 0.0); a30 = D.window_alpha()
-    U.set_slider(U.Y_ALPHA, (0.35 - 0.3) / 0.7); a35 = D.window_alpha()
+    U.set_slider(seeks[1], 1.0); a100 = D.window_alpha()
+    U.set_slider(seeks[1], 0.0); a30 = D.window_alpha()
+    U.set_slider(seeks[1], (0.35 - 0.3) / 0.7); a35 = D.window_alpha()
     rec("A04 透明度 100/30/35% 生效",
         a100 and a100 > 0.98 and a30 and abs(a30 - 0.30) < 0.02 and a35 and abs(a35 - 0.349) < 0.02,
         "100=%s 30=%s 35=%s" % (a100, a30, a35))
@@ -82,7 +81,7 @@ def main():
         "frame=%s alpha=%s" % (f, a))
 
     # 6) 持久化 60/35
-    U.set_slider(U.Y_SIZE, 10 / 150); U.set_slider(U.Y_ALPHA, (0.35 - 0.3) / 0.7)
+    U.set_slider(seeks[0], 10 / 150); U.set_slider(seeks[1], (0.35 - 0.3) / 0.7)
     f0 = D.overlay_frame(); a0 = D.window_alpha()
     U.sh(["shell", "am", "force-stop", PKG]); time.sleep(1.5)
     U.sh(["shell", "am", "start", "-n", PKG + "/.MainActivity"]); time.sleep(2.5)

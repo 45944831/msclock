@@ -7,7 +7,7 @@ from pngcolor import load_png
 
 PKG = "com.wb.msclock"
 R = []
-Y_SIZE, Y_ALPHA, Y_RESET = 471, 700, 1066
+Y_SIZE, Y_ALPHA, Y_RESET = 471, 700, 1152
 X0, TW = D.TRACK_X0, D.TRACK_W
 
 
@@ -18,11 +18,19 @@ def rec(name, ok, note="", warn=False):
 
 
 def sh(a, t=40):
+    # 输入操作前唤醒并解锁，避免锁屏时点击/滑动落在锁屏上（长测试常见）
+    if len(a) >= 3 and a[0] == "shell" and a[1] == "input" and a[2] in ("tap", "swipe", "text", "keyevent"):
+        import reset_state
+        reset_state.wake()
     return subprocess.run(["adb"] + a, capture_output=True, text=True, timeout=t).stdout
 
 
 def shot(n):
     p = os.path.join(D.DIR, n)
+    # 截图前唤醒并按需解锁，避免长测试中锁屏导致截图误判
+    import reset_state
+    reset_state.wake()
+    time.sleep(0.15)
     with open(p, "wb") as f:
         f.write(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=25).stdout)
     return p
@@ -100,6 +108,21 @@ def back():
     sh(["shell", "input", "keyevent", "KEYCODE_BACK"]); time.sleep(1.2)
 
 
+def back_to_main(max_tries=3):
+    """稳健返回主界面并返回有效按钮顶 y。
+
+    普通 back() 后立即 toggle_top() 常因页面切换/Toast 未散去而检测失败（返回 -1），
+    导致后续 main_toggle(-1) 点到标题栏、悬浮钟没开——这是 A01/N11 等用例的
+    假失败根因。这里循环 back + 等待，直到拿到有效按钮位置。
+    """
+    for _ in range(max_tries):
+        back()
+        bt = toggle_top()
+        if bt > 0:
+            return bt
+    return toggle_top()
+
+
 def rect():
     out = sh(["shell", "dumpsys", "window", "windows"])
     b = D._overlay_block(out)
@@ -110,6 +133,10 @@ def rect():
 
 
 def set_slider(y, ratio):
+    # y 参数允许传 None：此时用 deep_test 动态检测到的滑杆位置
+    # （主题 accent 从绿改蓝后，旧硬编码 471/701 与真实位置 488/720 有偏差）
+    if y is None:
+        y = D.Y_SIZE_SEEK
     D.tap(int(X0 + ratio * TW), y); time.sleep(1.3)
 
 
@@ -320,7 +347,7 @@ def t_appearance(bt):
     # 50% / 100% / 200%
     results = {}
     for ratio, tag, want in [(0.0, "50", 317), (50 / 150, "100", 634), (1.0, "200", 1056), (10 / 150, "60", 380)]:
-        set_slider(Y_SIZE, ratio)
+        set_slider(seeks[0], ratio)
         f = D.overlay_frame()
         results[tag] = f[0] if f else -1
         if tag == "100":
@@ -330,9 +357,9 @@ def t_appearance(bt):
           and abs(results["60"] - 380) < 25)
     rec("F23 大小 50/100/200/60% 生效", ok, str(results))
     # alpha
-    set_slider(Y_ALPHA, 1.0); a100 = D.window_alpha()
-    set_slider(Y_ALPHA, 0.0); a30 = D.window_alpha()
-    set_slider(Y_ALPHA, (0.35 - 0.3) / 0.7); a35 = D.window_alpha()
+    set_slider(seeks[1], 1.0); a100 = D.window_alpha()
+    set_slider(seeks[1], 0.0); a30 = D.window_alpha()
+    set_slider(seeks[1], (0.35 - 0.3) / 0.7); a35 = D.window_alpha()
     ok = a100 is not None and a100 > 0.98 and a30 is not None and abs(a30 - 0.30) < 0.02 \
         and a35 is not None and abs(a35 - 0.349) < 0.02
     rec("F24 透明度 100/30/35% 生效", ok, "a100=%s a30=%s a35=%s" % (a100, a30, a35))
@@ -342,7 +369,7 @@ def t_appearance(bt):
     rec("F25 恢复默认(100/100)", f is not None and abs(f[0] - 634) < 25 and a is not None and a > 0.98,
         "frame=%s alpha=%s" % (f, a))
     # 持久化：设 60/35 后杀进程重启
-    set_slider(Y_SIZE, 10 / 150); set_slider(Y_ALPHA, (0.35 - 0.3) / 0.7)
+    set_slider(seeks[0], 10 / 150); set_slider(seeks[1], (0.35 - 0.3) / 0.7)
     sh(["shell", "am", "force-stop", PKG]); time.sleep(1.5)
     sh(["shell", "am", "start", "-n", PKG + "/.MainActivity"]); time.sleep(2.5)
     bt3 = toggle_top(); main_toggle(bt3); time.sleep(3)

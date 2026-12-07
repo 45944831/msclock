@@ -1165,7 +1165,7 @@ public class FloatingClockService extends Service {
                 ? new Notification.Builder(this, CHANNEL)
                 : new Notification.Builder(this);
         return b.setContentTitle("毫秒悬浮时钟运行中")
-                .setContentText("单击悬浮窗打开应用，长按关闭")
+                .setContentText("单击打开应用 · 长按约 1 秒关闭")
                 .setSmallIcon(R.drawable.ic_notif)
                 .setContentIntent(pi)
                 .addAction(R.drawable.ic_notif, "关闭", stop)

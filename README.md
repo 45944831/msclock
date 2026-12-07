@@ -54,18 +54,58 @@ ANDROID_SDK=/d/SDK bash build_apk.sh
 校时算法的纯 JVM 单测（无需 Android SDK / JUnit）：
 
 ```bash
-bash tests/jvm/run_tests.sh     # 33 项断言：区间交集/加权/中位数/NTP时间戳/时间格式化/结果融合/频偏拟合
+bash tests/jvm/run_tests.sh     # 189 项断言：核心算法+边界分支、协议真实样本回放、校时状态机、健康度退避
 ```
 
-GitHub Actions（`.github/workflows/ci.yml`）在 push/PR 时自动跑单测 + 手工链构建 APK。
+无需真机的静态审计（安全 + 无障碍 + 对比度回归防护，12 项）：
+
+```bash
+python tests/test_static_audit.py
+```
+
+核心算法类（`TimeMath`/`TimeBase`/`Sources`/`TimeSyncCore`）用 JaCoCo 插桩统计，
+行/分支/方法覆盖率均为 **100%**；报告见工作区 `coverage-report/`。
+Android UI/服务类另用插桩 APK + 受 DUMP 保护的 `COVERAGE_DUMP` 广播导出 exec，
+报告见 `coverage-report-android/`（由 `tests/test_android_coverage.py` 生成）。
+
+无需真机的支撑检查：
+
+```bash
+python tests/capture_fixtures.py   # 重新抓取 13 个 HTTP 源的真实响应样本（更新 golden fixture）
+python tests/test_repro_build.py   # 两次构建内容级摘要一致 + 签名指纹一致
+python tests/test_traceability.py  # docs/test_traceability.md 的需求—测试映射可定位
+```
+
+GitHub Actions（`.github/workflows/ci.yml`）在 push/PR 时自动跑单测、静态审计、追踪矩阵校验、
+手工链构建 APK 与可复现构建校验。
 
 ## 真机测试
 
 - 报告：[docs/真机深度测试报告_2026-10-28.md](docs/真机深度测试报告_2026-10-28.md) ·
   [docs/真机深度测试报告_2026-11-14.md](docs/真机深度测试报告_2026-11-14.md)（v1.2）
 - 脚本：[tests/](tests/)（OPPO PEYM00 / ColorOS 13 / Android 13 实测；截图断言 + dumpsys 校验）
-- 结果：132 项检查，PASS 130 / WARN 2 / FAIL 0（WARN：ColorOS 上划清任务即强停属 OEM 策略；
-  启停循环后线程数瞬时波动，150s 后回落至基线）。v1.1 复测：深度 27/27、UI 32/32、校时网络 13/13。
+- 全套驱动：`python tests/run_all.py` 顺序跑 16 个套件（另有 `test_soak.py` /
+  `test_upgrade.py` / `test_repro_build.py` 可用 `--all` 纳入）；每套件前经 `reset_state.py` 用
+  CmdReceiver 的 `reset` 广播清持久化状态（**不用 pm clear**——ColorOS 上会卡死 package manager），
+  避免外观/位置持久化与权限弹窗造成套件间假失败。
+- 新增专项：`test_accuracy.py`（校时准确度，读 logcat 的 `[ACCURACY] offset` 断言多轮结果稳定、
+  多源离散度合理；设备墙钟相对网络源的绝对偏差及 PC−设备墙钟差仅作参考，不作判定）、
+  `test_gesture.py`（sendevent 注入双指捏合/张开，补四大手势中唯一缺口）、
+  `test_static_audit.py`（无需真机的安全/无障碍/对比度静态审计）。
+- 本轮新增专项：`test_broadcast_auth.py`（构建无权限 APK 验证 DUMP 保护；ColorOS 安装卡死时
+  降级为静态+阳性对照）、`test_screen_state.py`（熄屏停校时/亮屏恢复）、
+  `test_accessibility.py`（uiautomator 标签遍历）、`test_display_modes.py`（RTL/深色/2x 缩放/30-60fps）、
+  `test_soak.py`（可配置时长内存/线程/精度长稳）、`test_upgrade.py`（git tag 历史版本升级链）、
+  `test_android_coverage.py`（Android 类行级覆盖）。
+- 环境限制：系统时间跳变（`date -s`）与弱网源屏蔽（iptables）需 root；`test_gesture.py`
+  需悬浮窗权限已授予。设备重启后 shell 可能降权（无法 grant/appops），需重新授权。
+  Canvas 动画页 `uiautomator dump` 可能无层级，无障碍遍历以 WARN 记录并由静态审计补足。
+- v1.6 实测：JVM 189/189、静态审计 12/12、追踪矩阵 3/3、可复现构建 3/3、
+  广播 3 PASS+1 WARN（ColorOS 安装验证卡死，降级静态+阳性对照）、熄屏 6/6、
+  无障碍 5 PASS+5 WARN（Canvas 动画页无 uiautomator 层级）、显示模式 6/6、
+  Android 行级覆盖 7/7、10 分钟 soak 6/6、升级链 20/20、校时冒烟 5/5。
+- 历史基线（v1.1）：132 项检查，PASS 130 / WARN 2 / FAIL 0；
+  深度 27/27、UI 32/32、校时网络 13/13（WARN 属 ColorOS OEM 策略与瞬时线程波动）。
 
 自动化启停通道（需 shell/root，普通应用无权使用）：
 
@@ -74,6 +114,9 @@ adb shell am broadcast -a com.wb.msclock.action.CMD \
   -n com.wb.msclock/.CmdReceiver --receiver-include-background --es cmd start
 adb shell am broadcast -a com.wb.msclock.action.CMD \
   -n com.wb.msclock/.CmdReceiver --receiver-include-background --es cmd stop
+# reset：清空全部持久化状态并停服务，供测试套件做状态隔离
+adb shell am broadcast -a com.wb.msclock.action.CMD \
+  -n com.wb.msclock/.CmdReceiver --receiver-include-background --es cmd reset
 ```
 
 ## 权限说明

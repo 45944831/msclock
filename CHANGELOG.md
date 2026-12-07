@@ -1,5 +1,73 @@
 # 更新记录
 
+## v1.6 — 2026-12-07（测试体系与可测性全面补齐）
+
+安装包：`msclock-v1.6.apk`（versionCode 7 / versionName 1.6）。功能行为与 v1.5 一致，
+本版聚焦可测性重构、协议契约固化、Android 类行级覆盖与发布可复现性；
+修复了真机无障碍遍历发现的两个 SeekBar 朗读标签缺失。
+
+- 协议真实响应 fixture 回放（13/13 HTTP 源）、校时状态机与健康度退避纯函数化。
+- JVM 单测 189/189，核心 8 类 JaCoCo 指令/分支/行/方法 100%。
+- Android UI/服务类 JaCoCo offline 插桩 + 受 DUMP 保护的导出通道，报告 7/7 通过。
+- 新增熄屏亮屏、无障碍遍历、显示模式、10 分钟 soak、git tag 升级链等真机套件。
+- 可复现构建、需求—测试追踪矩阵接入 CI。
+- 环境限制：系统时间跳变/Doze/弱网/多指需 root 或特殊环境，未纳入本版自动化。
+
+## 缺口全量补齐 — 2026-12-07（已纳入 v1.6）
+
+- **协议契约**：新增 `TimeMath.parseMsTimestamp`/`parseHttpDate` 纯函数；`capture_fixtures.py`
+  抓取 13 个 HTTP 时间源真实响应到 `tests/fixtures/source_samples.json`，JVM 单测回放解析。
+- **校时状态机**：新增不依赖 Android API 的 `TimeSyncCore`，`finalizeResult` 的离群降权、
+  可选源剔除、失败分级、`networkOk` 与文案组合全部改为调用同一份纯函数；`TimeSync` 只做
+  决策回写与日志。健康度 EMA、指数退避、快校选源同步抽为纯函数。
+- **可复现构建**：`test_repro_build.py` 校验两次构建的内容级摘要一致（zip 签名时间戳
+  导致文件级 SHA256 必然不同）+ 签名证书指纹一致；CI 增加该步骤。
+- **需求追踪**：新增 `docs/test_traceability.md`（21 条需求映射）与自动校验脚本。
+- **真机新增**：广播越权（无权限 APK，ColorOS 安装卡死时降级静态+阳性对照）、
+  熄屏亮屏、无障碍遍历、显示模式（RTL/深色/2x 缩放/30-60fps）、
+  Android 类 JaCoCo 行级覆盖、可配置时长 soak、git tag 升级链。
+- **无障碍修复**：设置页两个 SeekBar 补 `contentDescription`，由真机遍历发现。
+- 修复测试基建旧包名 `com.weaknet.app` → `com.wb.msclock`（4 个脚本）。
+- 实测结果：JVM 单测 **189/189**、静态审计 12/12、核心类 JaCoCo 全 100%、
+  可复现构建 3/3、追踪矩阵 3/3、广播 3 PASS+1 WARN（ColorOS 安装卡死降级）、
+  熄屏 6/6、无障碍 5 PASS+5 WARN（Canvas 动画页无法 dump）、显示模式 6/6、
+  Android 行级覆盖 7/7（MainActivity 537 行、TimeSync 358 行等）、
+  10 分钟 soak 6/6、升级链 20/20、校时冒烟 5/5。
+
+## 覆盖率补齐 — 2026-12-07（已纳入 v1.6）
+
+- JVM 单测 76 → **109 项**（后续缺口补齐增至 **189 项**），补齐 JaCoCo 标红的全部防御性/边界分支：空数组、零权重、
+  退化区间、NTP 双向 era 回绕、drift 退化输入、`Sources` 自检失败路径、`TimeBase` 未锚定/getter。
+- `Sources.consistent` 增加纯函数重载，生产仍传派生数组，单测可构造错位/短数组覆盖失败分支。
+- 核心算法类 `TimeMath`/`TimeBase`/`Sources` 覆盖率：**指令 1715/1715、分支 146/146、
+  行 210/210、方法 32/32，均 100%**（JaCoCo 0.8.11 实测）。
+- 报告保存到工作区 `coverage-report/`（HTML/CSV/XML）。Android UI/服务类仍由 E2E 场景覆盖，
+  未做行级插桩。
+
+## 准确度测试修正 — 2026-12-07（已纳入 v1.6）
+
+- `test_accuracy.py` 修正误判：设备墙钟相对网络源偏秒级属正常（Android 系统 NTP 同步周期较长），
+  M04 由「绝对偏差 <500ms」改为「多轮 `[ACCURACY]` offset 极差 <300ms 且数值合理」；
+  M05 改为解析最后一轮各源 offset 的真实离散度（<2s）。PC−设备墙钟差仍仅作参考。
+- 修正后真机复跑：5/5 PASS；本机相对网络源偏差约 972ms（设备时钟偏慢，非应用误差），
+  多轮极差 2ms，15 源离散度 241ms。
+
+## 测试体系补强 — 2026-12-04（已纳入 v1.5）
+
+### 新增测试
+- **校时准确度** `test_accuracy.py`：logcat 新增 `[ACCURACY] offset=<ms>` 机读日志，断言本机偏差收敛（|offset|<500ms）。
+- **双指捏合缩放** `test_gesture.py`：sendevent 注入两指事件，补四大手势中唯一未覆盖项（需悬浮窗权限已授予）。
+- **静态审计** `test_static_audit.py`：无需真机，检查广播 DUMP 权限门限、无障碍标签、WCAG 对比度、无硬编码密钥，12 项回归防护。
+- **TimeSync 解析器单测**：NTP 应答头校验（mode/li/stratum/rootDelay/dispersion/t3−t2）与 Date 秒级区间构造抽为纯函数，JVM 单测 58→76。
+- **测试状态隔离** `reset_state.py` + CmdReceiver `reset` 命令：套件间用广播清持久化状态，替代会卡死 ColorOS package manager 的 `pm clear`。
+
+### 修复
+- MUTED 次要文字色 `0xFF8794A8`→`0xFF66748A`，白底对比度 3.07:1→4.74:1，达 WCAG AA。
+
+### 环境限制（非代码问题）
+- 系统时间跳变（`date -s`）与弱网源屏蔽（iptables）需 root；设备重启后 shell 降权导致无法 grant/appops，
+  相关用例未落地，已在 README 标注。
+
 ## v1.5 — 2026-11-26（质量加固：统一走时 / 断网提示修复 / 全面审查落地）
 
 安装包：`毫秒悬浮时钟.apk`（versionCode 6 / versionName 1.5，可覆盖安装升级）

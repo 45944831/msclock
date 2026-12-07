@@ -41,7 +41,7 @@ def noti_count():
 def main():
     print("=== 兼容性补测 %s ===" % time.strftime("%H:%M:%S"))
     sh(["shell", "logcat", "-b", "crash", "-c"])
-    sh(["shell", "am", "force-stop", "com.weaknet.app"])
+    sh(["shell", "am", "force-stop", "com.wb.msclock"])
     if "allow" not in sh(["shell", "appops", "get", PKG, "SYSTEM_ALERT_WINDOW"]):
         print("前置权限非 allow，跳过")
         return

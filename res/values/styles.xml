@@ -1,9 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- 应用主界面为浅色(#F1F4F9)，系统栏此前是深色 #111419，截图里黑色状态栏紧贴浅色页面
+         形成割裂。改为与内容一致的浅色，并让状态栏图标走深色（API 23+） -->
     <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#111419</item>
-        <item name="android:colorAccent">#3DDC84</item>
-        <item name="android:statusBarColor">#111419</item>
-        <item name="android:navigationBarColor">#111419</item>
+        <item name="android:windowBackground">#F1F4F9</item>
+        <item name="android:colorAccent">#2F6FED</item>
+        <item name="android:statusBarColor">#F1F4F9</item>
+        <item name="android:navigationBarColor">#F1F4F9</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
 </resources>
