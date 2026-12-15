@@ -119,9 +119,7 @@ public class TimeSync {
 
     /** 源下标；-1 表示未知 key */
     public static int indexOf(String key) {
-        if (key == null) return -1;
-        for (int i = 0; i < KEYS.length; i++) if (KEYS[i].equals(key)) return i;
-        return -1;
+        return TimeSyncPure.indexOf(key, KEYS);
     }
 
     /** key 是否合法（含 auto） */
@@ -146,26 +144,31 @@ public class TimeSync {
 
     /** 取指定源的 offset（ms）。auto→综合值；device→本机时钟(0)；指定平台→该平台偏移；未知/失败→综合值 */
     public static synchronized double offsetOf(Result r, String key) {
-        if (r == null || !r.ok) return 0;
-        if (key == null || "auto".equals(key)) return r.offset;
-        if ("device".equals(key)) return 0;          // 设备时间：不做任何校正
-        String name = nameOf(key);
-        if (name == null) return r.offset;
-        for (Probe p : r.list) {
-            if (p.ok && name.equals(p.name)) return p.offset;
+        if (r == null) return 0;
+        String[] probeNames = new String[r.list.size()];
+        double[] probeOffsets = new double[r.list.size()];
+        boolean[] probeOk = new boolean[r.list.size()];
+        for (int i = 0; i < r.list.size(); i++) {
+            Probe p = r.list.get(i);
+            probeNames[i] = p == null ? null : p.name;
+            probeOffsets[i] = p == null ? 0 : p.offset;
+            probeOk[i] = p != null && p.ok;
         }
-        return r.offset;
+        return TimeSyncPure.offsetOf(r.ok, r.offset, key, NAMES,
+                probeNames, probeOffsets, probeOk, r.list.size());
     }
 
     /** 按源 key 取探测结果（含失败原因 err）；auto/device/未知源返回 null */
     public static synchronized Probe probeOf(Result r, String key) {
         if (r == null) return null;
         String name = nameOf(key);
-        if (name == null) return null;
-        for (Probe p : r.list) {
-            if (p != null && name.equals(p.name)) return p;
+        String[] names = new String[r.list.size()];
+        for (int i = 0; i < names.length; i++) {
+            Probe p = r.list.get(i);
+            names[i] = p == null ? null : p.name;
         }
-        return null;
+        int idx = TimeSyncPure.probeIndexByName(names, names.length, name);
+        return idx < 0 ? null : r.list.get(idx);
     }
 
     private static int parseColor(String hex) {
@@ -186,7 +189,7 @@ public class TimeSync {
         r.ok = false;
         r.failKind = FAIL_NO_NETWORK;
         r.text = "未连接网络";
-        r.total = full ? KEYS.length - 1 : FAST_SOURCES;
+        r.total = TimeSyncPure.offlineTotal(full, KEYS.length, FAST_SOURCES);
         // 不写 lastFailText：否则主界面会显示"未通过: 未连接网络"，与状态行重复且措辞别扭
         lastFailText = "";
         return r;
@@ -485,13 +488,7 @@ public class TimeSync {
 
     /** 把异常翻译成用户可读的失败原因 */
     private static String errText(Throwable t) {
-        if (t instanceof java.net.SocketTimeoutException) return "连接超时";
-        if (t instanceof java.net.UnknownHostException) return "域名解析失败";
-        if (t instanceof javax.net.ssl.SSLException) return "SSL握手失败";
-        if (t instanceof java.net.ConnectException) return "连接失败";
-        if (t instanceof java.io.IOException) return "网络错误";
-        String s = String.valueOf(t.getMessage() != null ? t.getMessage() : t.toString());
-        return s.length() > 40 ? s.substring(0, 40) : s;
+        return TimeSyncPure.errText(t);
     }
 
     /**
@@ -564,7 +561,7 @@ public class TimeSync {
         boolean allSame = true;
         for (int i = 0; i < samples; i++) {
             long elapsed = SystemClock.elapsedRealtime() - started;
-            if ((n >= 8 && elapsed > budget) || elapsed > 5000) break;
+            if (TimeSyncPure.dateBudgetExceeded(n, elapsed, budget, 5000)) break;
             HttpURLConnection c = null;
             boolean reused = false;   // HEAD 成功且已排空 → 连接回池，下一采样复用
             try {
@@ -612,7 +609,7 @@ public class TimeSync {
                 low = Math.max(low, lo[n - 1]);
                 high = Math.min(high, hi[n - 1]);
                 // 交集已收敛且已见到跨秒的不同 Date（排除缓存假收敛）才提前结束
-                if (n >= 6 && !allSame && high - low < 30) break;
+                if (TimeSyncPure.dateConverged(n, allSame, low, high)) break;
                 // 对齐到下一个相位栅格，让采样点铺满一秒
                 long next = (long) (Math.floor(e1 / step) + 1) * (long) step;
                 long sleep = Math.max(12, Math.min(220, next - SystemClock.elapsedRealtime()));
@@ -639,12 +636,12 @@ public class TimeSync {
             // 带着窄交集假收敛把缓存时间当成高精度结果。
             // span 不足 1.5s 时无法区分「真在同一秒内」与缓存，放大 unc 到秒级最坏情况。
             long span = SystemClock.elapsedRealtime() - started;
-            if (span > 1500) {
+            if (TimeSyncPure.dateCacheSuspected(allSame, span)) {
                 if (why != null) why[0] = "疑似缓存时间";
                 return null;
             }
-            double mid = (low + high) / 2.0 - wallGap();
-            return new double[]{mid, Math.max((high - low) / 2.0, 500.0), minRtt};
+            double[] fb = TimeSyncPure.dateFallbackInterval(low, high, wallGap());
+            return new double[]{fb[0], fb[1], minRtt};
         }
         // 区间求交（含交集为空时的最大共识回退），逻辑在 TimeMath，可被单测覆盖
         double[] inter = TimeMath.intersect(lo, hi, n);
@@ -692,11 +689,16 @@ public class TimeSync {
                         return t;
                     });
 
+    /** DNS 缓存命中判定；纯判定委托给 TimeSyncPure（JVM 单测覆盖 TTL/重启边界）。 */
+    private static boolean dnsCacheHit(DnsEntry cached, long now) {
+        return cached != null && TimeSyncPure.dnsCacheValid(now, cached.atMillis, DNS_TTL_MS);
+    }
+
     private static InetAddress resolveNtp(String host, int timeoutMs) throws Exception {
         DnsEntry cached = NTP_DNS_CACHE.get(host);
         long now = SystemClock.elapsedRealtime();
         // 缓存有效：直接复用。过期/不存在：重解析（失败时仍回退旧地址，保证可用性）
-        if (cached != null && now - cached.atMillis < DNS_TTL_MS) return cached.addr;
+        if (dnsCacheHit(cached, now)) return cached.addr;
         java.util.concurrent.Future<InetAddress> f =
                 DNS_POOL.submit(() -> InetAddress.getByName(host));
         try {
@@ -706,7 +708,7 @@ public class TimeSync {
             return addr;
         } catch (Exception e) {
             f.cancel(true);
-            if (cached != null) return cached.addr;
+            if (TimeSyncPure.dnsFallbackToStale(cached != null)) return cached.addr;
             throw e;
         }
     }
@@ -743,21 +745,10 @@ public class TimeSync {
                 f.cancel(true);
             }
         }
-        if (results.isEmpty()) return null;
-        // 每台源先按 offset 排序取中位；n 为偶数时取中间两值平均，与 TrueTime 一致
-        results.sort((a, b) -> Double.compare(a[0], b[0]));
-        double offMono;
-        double repRtt;
-        int sz = results.size();
-        if (sz % 2 == 1) {
-            offMono = results.get(sz / 2)[0];
-            repRtt = results.get(sz / 2)[1];
-        } else {
-            double[] a = results.get(sz / 2 - 1), b = results.get(sz / 2);
-            offMono = (a[0] + b[0]) / 2.0;
-            repRtt = Math.min(a[1], b[1]);
-        }
-        return new double[]{offMono - wallGap(), repRtt / 2.0, repRtt};
+        // 按 offset 排序取中位、偶数取中间两值平均，全部委托给纯函数（JVM 单测覆盖奇偶分支）
+        double[] fused = TimeSyncPure.combineNtpResults(results);
+        if (fused == null) return null;
+        return new double[]{fused[0] - wallGap(), fused[1] / 2.0, fused[1]};
     }
 
     /** 单次 NTP 请求，返回 [serverEpoch−单调钟 中值, RTT]；质量不合格返回 null */
@@ -841,8 +832,7 @@ public class TimeSync {
         long e1 = SystemClock.elapsedRealtime();
         long w2 = System.currentTimeMillis();
         long e2 = SystemClock.elapsedRealtime();
-        if (Math.abs(w2 - w1) > 5) return w2 - e2;
-        return (w1 + w2) / 2.0 - (e1 + e2) / 2.0;
+        return TimeSyncPure.wallGap(w1, e1, w2, e2);
     }
 
     private static HttpURLConnection open(String url, String ua) throws Exception {

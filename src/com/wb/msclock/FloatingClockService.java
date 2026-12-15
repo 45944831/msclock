@@ -137,12 +137,12 @@ public class FloatingClockService extends Service {
                 long wall = System.currentTimeMillis();
                 long elapsed = SystemClock.elapsedRealtime();
                 boolean rebooted = elapsed < savedElapsed;
-                boolean clockChanged =
-                        Math.abs((wall - elapsed) - (savedWall - savedElapsed)) > 2000;
+                boolean clockChanged = AppLogic.clockChanged(
+                        wall, elapsed, savedWall, savedElapsed, 2000);
                 // 缓存年龄用单调钟算：墙钟 age 在小步改钟(如调快几分钟)时会失真，
                 // 导致过期缓存被当成新鲜；elapsed 不受改钟影响。重启由 rebooted 单独拦截。
                 long age = elapsed - savedElapsed;
-                if (!rebooted && !clockChanged && age >= 0 && age < 24L * 3600_000L) {
+                if (AppLogic.cacheValid(true, rebooted, clockChanged, age, 24L * 3600_000L)) {
                     cachedOffsetMs = sp.getLong("syncOffset", 0);
                     cachedValid = true;
                 }
@@ -334,10 +334,7 @@ public class FloatingClockService extends Service {
     }
 
     private static long backoffMs(int streak) {
-        if (streak <= 1) return 60_000;
-        if (streak == 2) return 120_000;
-        if (streak == 3) return 300_000;
-        return 600_000;
+        return AppLogic.serviceBackoffMs(streak);
     }
 
     /** 单源校准：选中具体平台时使用，避免整轮 177 次请求 */
@@ -904,8 +901,7 @@ public class FloatingClockService extends Service {
         int sw = getResources().getDisplayMetrics().widthPixels;
         int maxX = Math.max(0, sw - view.getWidth());
         int threshold = Math.max(dp(24), view.getWidth() / 3);
-        if (lp.x < threshold) lp.x = 0;
-        else if (lp.x > maxX - threshold) lp.x = maxX;
+        lp.x = AppLogic.snapToEdge(lp.x, maxX, threshold);
     }
 
     private void openApp() {
@@ -932,8 +928,8 @@ public class FloatingClockService extends Service {
         int top = statusBarInset();
         int maxX = Math.max(0, sw - w);
         int maxY = Math.max(0, sh - h - top);
-        int nx = Math.max(0, Math.min(lp.x, maxX));
-        int ny = Math.max(0, Math.min(lp.y, maxY));
+        int nx = AppLogic.clampCoord(lp.x, maxX);
+        int ny = AppLogic.clampCoord(lp.y, maxY);
         if (nx == lp.x && ny == lp.y) return false;
         lp.x = nx;
         lp.y = ny;
@@ -950,9 +946,7 @@ public class FloatingClockService extends Service {
         float baseW = view.getBaseWidth();
         float baseH = view.getBaseHeight();
         if (baseW <= 0 || baseH <= 0) return 2f;
-        float byW = (sw - dp(8)) / baseW;
-        float byH = (sh - statusBarInset() - dp(8)) / baseH;
-        return Math.max(0.5f, Math.min(2f, Math.min(byW, byH)));
+        return AppLogic.maxScaleForScreen(sw, sh, baseW, baseH, dp(8), statusBarInset());
     }
 
     private int statusBarInset() {
@@ -1001,16 +995,14 @@ public class FloatingClockService extends Service {
 
     /** 选中源失败时优先用该源上次成功偏移，其次才回退综合值 */
     private static double resolveOffset(TimeSync.Result r, String key) {
-        if (key == null || "auto".equals(key) || "device".equals(key)) {
-            return TimeSync.offsetOf(r, key);
-        }
+        double autoOffset = TimeSync.offsetOf(r, key);
         TimeSync.Probe p = TimeSync.probeOf(r, key);
-        if (p != null && p.ok) {
-            lastGoodOffsets.put(key, p.offset);
-            return p.offset;
-        }
-        Double cached = lastGoodOffsets.get(key);
-        return cached != null ? cached : TimeSync.offsetOf(r, key);
+        boolean currentOk = p != null && p.ok;
+        if (currentOk) lastGoodOffsets.put(key, p.offset);
+        Double lastGood = (key == null || "auto".equals(key) || "device".equals(key))
+                ? null : lastGoodOffsets.get(key);
+        return AppLogic.resolveOffset(key, autoOffset,
+                currentOk ? p.offset : 0, currentOk, lastGood);
     }
 
     /**
@@ -1031,22 +1023,16 @@ public class FloatingClockService extends Service {
 
     /** 本次测量结果的不确定度：综合值取参与源的中位 unc 折半，单源取其自身 unc */
     private double resolveUnc(TimeSync.Result r, String key) {
-        if ("device".equals(key)) return 0;
-        if ("auto".equals(key)) {
-            double[] us = new double[r.list.size()];
-            int n = 0;
-            for (TimeSync.Probe p : r.list) if (p.ok) us[n++] = p.unc;
-            if (n == 0) return 60;
-            // 多源合成后不确定度按 1/√n 收缩，这里取中位数的 0.6 倍作为保守估计
-            return Math.max(5.0, TimeMath.median(us, n) * 0.6);
-        }
+        double[] us = new double[r.list.size()];
+        int n = 0;
+        for (TimeSync.Probe p : r.list) if (p != null && p.ok) us[n++] = p.unc;
         TimeSync.Probe p = TimeSync.probeOf(r, key);
-        return (p != null && p.ok) ? Math.max(p.unc, 5.0) : 60;
+        return AppLogic.resolveUnc(key, us, n, p != null && p.ok, p == null ? 0 : p.unc);
     }
 
     /** 记录一次测量样本用于频偏拟合；不可信样本（unc 过大）不入库 */
     private void recordDriftSample(double offset, double unc) {
-        if (unc <= 0 || unc > 500) return;
+        if (!AppLogic.driftSampleAcceptable(unc)) return;
         double t = SystemClock.elapsedRealtime() / 1000.0;
         driftT[driftHead] = t;
         driftOff[driftHead] = offset;
@@ -1075,20 +1061,20 @@ public class FloatingClockService extends Service {
         if (ts[driftN - 1] - ts[0] < 120) return;
         double[] fit = TimeMath.fitDrift(ts, os, us, driftN);
         if (fit == null) return;
-        if (Math.abs(fit[0]) > 100 || fit[1] > 15) {
+        if (!AppLogic.driftGuard(driftN, ts[driftN - 1] - ts[0], fit[0], fit[1])) {
             TIME_BASE.setDriftPpm(0);      // 噪声主导或测量跳变，放弃补偿
             android.util.Log.d("MSClock", String.format(
                     "drift 弃用: %.1fppm 残差%.1fms (样本%d)", fit[0], fit[1], driftN));
             return;
         }
         double old = TIME_BASE.getDriftPpm();
-        double next = old * 0.7 + fit[0] * 0.3;   // 平滑更新，避免抖动
+        double next = AppLogic.driftSmooth(old, fit[0]);   // 平滑更新，避免抖动
         TIME_BASE.setDriftPpm(next);
         android.util.Log.d("MSClock", String.format(
                 "drift 更新: %.1fppm 残差%.1fms (样本%d)", next, fit[1], driftN));
         // 频偏改变会让走时斜率突变：dt 越大跳得越狠（10 分钟 × 5ppm ≈ 3ms）。
         // 变化超过 2ppm 时用旧斜率算出当前时刻并重锚，保证显示连续。
-        if (Math.abs(next - old) > 2.0) {
+        if (AppLogic.driftReanchorNeeded(old, next)) {
             final double od = old;
             ui.post(() -> {
                 long e = SystemClock.elapsedRealtime();

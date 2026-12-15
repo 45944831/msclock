@@ -44,10 +44,7 @@ public class MainActivity extends Activity {
     private static final String[] ALL_KEYS = buildAllKeys();
 
     private static String[] buildAllKeys() {
-        String[] keys = new String[Sources.ALL.length + 1];
-        keys[0] = "auto";
-        System.arraycopy(Sources.KEYS, 0, keys, 1, Sources.KEYS.length);
-        return keys;
+        return AppLogic.buildAllKeys(Sources.KEYS);
     }
 
     private static final int SCREEN_MAIN = 0;
@@ -1004,14 +1001,12 @@ public class MainActivity extends Activity {
         if (child.getVisibility() != View.VISIBLE) return null;
         android.graphics.Rect rect = new android.graphics.Rect();
         child.getHitRect(rect);
-        int minPx = Math.round(minDp * d);
-        int cx = (rect.left + rect.right) / 2;
-        int cy = (rect.top + rect.bottom) / 2;
-        int half = Math.max(minPx / 2, Math.max(rect.width(), rect.height()) / 2);
-        rect.left = cx - half;
-        rect.right = cx + half;
-        rect.top = cy - half;
-        rect.bottom = cy + half;
+        int[] hot = AppLogic.touchDelegateRect(
+                rect.left, rect.top, rect.right, rect.bottom, minDp, d);
+        rect.left = hot[0];
+        rect.top = hot[1];
+        rect.right = hot[2];
+        rect.bottom = hot[3];
         return new android.view.TouchDelegate(rect, child);
     }
 

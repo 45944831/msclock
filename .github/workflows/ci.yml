@@ -23,6 +23,8 @@ jobs:
         run: python tests/test_traceability.py
       - name: 静态安全与无障碍审计
         run: python tests/test_static_audit.py
+      - name: 变异测试（验证单测有效性）
+        run: python tests/test_mutation.py
 
   build-apk:
     name: 手工链构建 APK
@@ -56,6 +58,8 @@ jobs:
           echo "APK 大小: $(stat -c%s '毫秒悬浮时钟.apk') bytes"
       - name: 可复现构建校验（内容级摘要 + 签名指纹）
         run: python tests/test_repro_build.py
+      - name: Release asset 一致性校验（dist/ 发布包与 GitHub Release 对齐）
+        run: python tests/verify_release_asset.py "" "dist/毫秒悬浮时钟.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: msclock-apk

@@ -26,6 +26,20 @@
 | F19 | 安全：无硬编码密钥、导出组件受权限保护 | `tests/test_static_audit.py` | `S09` | 静态审计 |
 | F20 | 可复现构建与签名一致性 | `tests/test_repro_build.py` | `R01` | 构建校验 |
 | F21 | 套件间状态隔离，不污染用户配置 | `tests/reset_state.py` | `reset` | 测试基建 |
+| F22 | 系统跳钟不污染校时（wallGap 成对采样） | `tests/jvm/LogicTest.java` | `wallGap 6ms 跳变敏感` | JVM 单测 |
+| F23 | NTP DNS 缓存 TTL 与失败回退旧地址 | `tests/jvm/LogicTest.java` | `DNS 缓存 TTL 内命中` | JVM 单测 |
+| F24 | 失败原因异常翻译与超长截断 | `tests/jvm/LogicTest.java` | `超时翻译` | JVM 单测 |
+| F25 | NTP 多服务器中位合成（奇/偶分支） | `tests/jvm/LogicTest.java` | `NTP 偶数取中间两值平均` | JVM 单测 |
+| F26 | HTTP Date 采样预算/收敛/缓存判定 | `tests/jvm/LogicTest.java` | `Date 收敛满足` | JVM 单测 |
+| F27 | 单源偏移回退与不确定度计算 | `tests/jvm/LogicTest.java` | `resolveOffset 本轮成功` | JVM 单测 |
+| F28 | 缓存有效性三条件（重启/改钟/24h） | `tests/jvm/LogicTest.java` | `缓存重启失效` | JVM 单测 |
+| F29 | 频偏样本门限与四重保护、平滑重锚 | `tests/jvm/LogicTest.java` | `drift guard 全满足` | JVM 单测 |
+| F30 | 服务级快校失败退避 60s→600s | `tests/jvm/LogicTest.java` | `服务退避 streak4` | JVM 单测 |
+| F31 | 磁吸/越界钳制/缩放封顶几何 | `tests/jvm/LogicTest.java` | `磁吸右边缘` | JVM 单测 |
+| F32 | 48dp 热区几何与时间源键构造 | `tests/jvm/LogicTest.java` | `热区见方` | JVM 单测 |
+| F33 | 协议解析 fuzz 健壮性（随机/畸形输入） | `tests/jvm/FuzzTest.java` | `B2 标识` | JVM fuzz |
+| F34 | 变异测试：单测能捕获注入缺陷 | `tests/test_mutation.py` | `wallGap 跳钟阈值 5→50` | 变异测试 |
+| F35 | Release asset 指纹与本地一致 | `tests/verify_release_asset.py` | `V04 asset` | 发布校验 |
 
 ## 未覆盖 / 人工项
 

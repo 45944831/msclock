@@ -5,7 +5,12 @@ Android 悬浮窗毫秒时钟。走时按网络校时后的偏移锚定，可挂
 
 - 包名：`com.wb.msclock`
 - 最低系统：Android 8.0（API 26），目标 API 33
-- 安装包：[dist/毫秒悬浮时钟.apk](dist/毫秒悬浮时钟.apk)
+- 安装包：[dist/毫秒悬浮时钟.apk](dist/毫秒悬浮时钟.apk)（versionCode 7 / versionName 1.6）
+  SHA-256 `440ad8b0a9e7b462cc15f2c10c06c2504890ef5b7437e00bffbdcde926773a19`
+  — 与 [GitHub Release v1.6](https://github.com/45944831/msclock/releases/tag/v1.6) 的
+  `msclock-v1.6.apk` 为同一文件
+
+![主界面](docs/screenshot.png)
 
 ## 功能
 
@@ -48,13 +53,25 @@ Android 悬浮窗毫秒时钟。走时按网络校时后的偏移锚定，可挂
 ANDROID_SDK=/d/SDK bash build_apk.sh
 ```
 
-产物输出到仓库上一级目录 `毫秒悬浮时钟.apk`。首次构建会自动生成 `debug.keystore`；
-**升级安装必须沿用同一签名**，请自行备份该密钥库。
+产物输出到仓库上一级目录 `毫秒悬浮时钟.apk`（**不覆盖 `dist/` 下已发布的安装包**——
+后者与 GitHub Release 同源，单独维护，用于覆盖升级与离线分发）。
+首次构建会自动生成 `debug.keystore`；**升级安装必须沿用同一签名**，请自行备份该密钥库。
 
 校时算法的纯 JVM 单测（无需 Android SDK / JUnit）：
 
 ```bash
-bash tests/jvm/run_tests.sh     # 189 项断言：核心算法+边界分支、协议真实样本回放、校时状态机、健康度退避
+bash tests/jvm/run_tests.sh     # 189 项算法断言 + 116 项判定纯函数 + 40009 例协议 fuzz
+```
+
+`TimeSyncPure`/`AppLogic` 把跳钟 gap、DNS 缓存、异常翻译、NTP 中位、Date 采样决策、
+缓存有效性、频偏保护、退避与几何钳制等此前 0 测试引用的判定抽为纯函数，
+生产代码与 JVM 测试共用同一份逻辑。核心 6 类行/分支覆盖均 100%。
+
+无需真机的进一步校验：
+
+```bash
+python tests/test_mutation.py        # 变异测试：注入 10 个缺陷，验证单测能否捕获（10/10）
+python tests/verify_release_asset.py v1.6 /path/to/apk  # 比对 Release asset 与本地 SHA256
 ```
 
 无需真机的静态审计（安全 + 无障碍 + 对比度回归防护，12 项）：
@@ -63,10 +80,24 @@ bash tests/jvm/run_tests.sh     # 189 项断言：核心算法+边界分支、�
 python tests/test_static_audit.py
 ```
 
-核心算法类（`TimeMath`/`TimeBase`/`Sources`/`TimeSyncCore`）用 JaCoCo 插桩统计，
-行/分支/方法覆盖率均为 **100%**；报告见工作区 `coverage-report/`。
+核心算法与判定类（`TimeMath`/`TimeBase`/`Sources`/`TimeSyncCore`/`TimeSyncPure`/`AppLogic`）
+用 JaCoCo 插桩统计，行/分支/方法覆盖率均为 **100%**。
+覆盖率报告为构建产物、不入库，在工作区（仓库上一级目录）生成：
+
+```bash
+# 1) 用 JaCoCo agent 跑一遍 JVM 测试并收集 exec
+#    （agent 与 cli jar 路径按本机实际位置替换）
+java -javaagent:jacocoagent.jar=destfile=cov.exec -cp classes TimeMathTest
+java -javaagent:jacocoagent.jar=destfile=cov.exec,append=true -cp classes LogicTest
+java -javaagent:jacocoagent.jar=destfile=cov.exec,append=true -cp classes FuzzTest
+# 2) 生成 HTML/CSV/XML 报告
+java -jar jacococli.jar report cov.exec --classfiles classes \
+  --sourcefiles ../../src/com/wb/msclock --html ../coverage-report \
+  --csv ../coverage-report/coverage.csv --xml ../coverage-report/coverage.xml
+```
+
 Android UI/服务类另用插桩 APK + 受 DUMP 保护的 `COVERAGE_DUMP` 广播导出 exec，
-报告见 `coverage-report-android/`（由 `tests/test_android_coverage.py` 生成）。
+报告由 `tests/test_android_coverage.py` 生成到工作区 `coverage-report-android/`。
 
 无需真机的支撑检查：
 
@@ -81,10 +112,12 @@ GitHub Actions（`.github/workflows/ci.yml`）在 push/PR 时自动跑单测、�
 
 ## 真机测试
 
-- 报告：[docs/真机深度测试报告_2026-10-28.md](docs/真机深度测试报告_2026-10-28.md) ·
-  [docs/真机深度测试报告_2026-11-14.md](docs/真机深度测试报告_2026-11-14.md)（v1.2）
+- 报告（按时间倒序，最新在前）：
+  [docs/真机深度测试报告.md](docs/真机深度测试报告.md)（v1.4，132 项全量汇总）·
+  [docs/真机深度测试报告_2026-11-14.md](docs/真机深度测试报告_2026-11-14.md)（v1.2，深度 27 项）·
+  [docs/真机深度测试报告_2026-10-28.md](docs/真机深度测试报告_2026-10-28.md)（v1.1，优化前后对比）
 - 脚本：[tests/](tests/)（OPPO PEYM00 / ColorOS 13 / Android 13 实测；截图断言 + dumpsys 校验）
-- 全套驱动：`python tests/run_all.py` 顺序跑 16 个套件（另有 `test_soak.py` /
+- 全套驱动：`python tests/run_all.py` 顺序跑 18 个套件（另有 `test_soak.py` /
   `test_upgrade.py` / `test_repro_build.py` 可用 `--all` 纳入）；每套件前经 `reset_state.py` 用
   CmdReceiver 的 `reset` 广播清持久化状态（**不用 pm clear**——ColorOS 上会卡死 package manager），
   避免外观/位置持久化与权限弹窗造成套件间假失败。
@@ -96,14 +129,20 @@ GitHub Actions（`.github/workflows/ci.yml`）在 push/PR 时自动跑单测、�
   降级为静态+阳性对照）、`test_screen_state.py`（熄屏停校时/亮屏恢复）、
   `test_accessibility.py`（uiautomator 标签遍历）、`test_display_modes.py`（RTL/深色/2x 缩放/30-60fps）、
   `test_soak.py`（可配置时长内存/线程/精度长稳）、`test_upgrade.py`（git tag 历史版本升级链）、
-  `test_android_coverage.py`（Android 类行级覆盖）。
+  `test_android_coverage.py`（Android 类行级覆盖）、
+  `test_mutation.py`（变异测试，验证单测能捕获注入缺陷）、
+  `verify_release_asset.py`（Release asset 与本地 APK 指纹比对）。
 - 环境限制：系统时间跳变（`date -s`）与弱网源屏蔽（iptables）需 root；`test_gesture.py`
   需悬浮窗权限已授予。设备重启后 shell 可能降权（无法 grant/appops），需重新授权。
   Canvas 动画页 `uiautomator dump` 可能无层级，无障碍遍历以 WARN 记录并由静态审计补足。
-- v1.6 实测：JVM 189/189、静态审计 12/12、追踪矩阵 3/3、可复现构建 3/3、
+- v1.6 实测（真机）：JVM 189/189、静态审计 12/12、追踪矩阵 3/3、可复现构建 3/3、
   广播 3 PASS+1 WARN（ColorOS 安装验证卡死，降级静态+阳性对照）、熄屏 6/6、
   无障碍 5 PASS+5 WARN（Canvas 动画页无 uiautomator 层级）、显示模式 6/6、
   Android 行级覆盖 7/7、10 分钟 soak 6/6、升级链 20/20、校时冒烟 5/5。
+- 2026-12-09 可测性重构后（`TimeSyncPure`/`AppLogic` 抽离，线上行为不变）实测：
+  JVM 189+116+40009 全通过、变异测试 10/10 变异被捕获、静态审计 12/12、
+  追踪矩阵 3/3、Release 指纹 6/6。该轮为纯逻辑等价重构，**未复跑真机 E2E**；
+  下次发版前需按 `python tests/run_all.py` 补齐全量真机回归。
 - 历史基线（v1.1）：132 项检查，PASS 130 / WARN 2 / FAIL 0；
   深度 27/27、UI 32/32、校时网络 13/13（WARN 属 ColorOS OEM 策略与瞬时线程波动）。
 

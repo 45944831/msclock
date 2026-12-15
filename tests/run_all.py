@@ -10,7 +10,8 @@ SUITES = ["test_static_audit.py", "deep_test.py", "test_ui.py", "test_appearance
           "test_accuracy.py", "test_gesture.py",
           # 本轮缺口补齐后新增
           "test_broadcast_auth.py", "test_screen_state.py", "test_accessibility.py",
-          "test_display_modes.py", "test_android_coverage.py", "test_traceability.py"]
+          "test_display_modes.py", "test_android_coverage.py", "test_traceability.py",
+          "test_mutation.py"]
 # 耗时/破坏性套件单独跑：soak 默认 10 分钟；upgrade 会依次安装历史 APK 覆盖当前版本
 OPTIONAL_SUITES = ["test_soak.py", "test_upgrade.py", "test_repro_build.py"]
 if "--all" in sys.argv:

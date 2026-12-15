@@ -1,5 +1,37 @@
 # 更新记录
 
+## 未发布 — 2026-12-09（v1.6 行为不变，纯可测性增量）
+
+> **状态**：本条目改动**尚未发布**，当前 `main` 仍停在 v1.6（`f8b7906`）。
+> 待下次发版时并入；线上安装包仍为 `dist/毫秒悬浮时钟.apk`（v1.6，versionCode 7）。
+
+从零重审发现 18 个关键判定方法在全部测试中引用为 0（虽核心 4 类行覆盖 100%，
+但占代码量 75% 的 TimeSync/FloatingClockService/MainActivity 只有稀疏 E2E 行覆盖）。
+本轮把这些判定全部抽成不依赖 Android API 的纯函数并补齐测试，功能行为不变：
+
+- 新增 `TimeSyncPure`（A1-A6）：wallGap 跳钟成对采样、DNS 缓存 TTL+失败回退、
+  errText 五类异常翻译、NTP 奇偶中位合成、Date 采样预算/收敛/缓存判定、
+  offlineResult/offsetOf/probeOf 回退语义。TimeSync 全部改为调用同一份逻辑。
+- 新增 `AppLogic`（A7-A12）：缓存有效性三条件、改钟检测、单源偏移回退、
+  不确定度计算、频偏样本门限/四重保护/平滑重锚、服务级退避 60s→600s、
+  磁吸/钳制/缩放封顶几何、48dp 热区与时间源键构造。服务与 MainActivity 同步接入。
+- 新增 `tests/jvm/LogicTest.java`：116 项断言，覆盖上述全部纯函数的边界分支；
+  核心 6 个顶层纯函数类（Sources/TimeBase/TimeMath/TimeSyncCore/AppLogic/TimeSyncPure，
+  含其内部类共 10 个类）JaCoCo 行与分支均 100%。
+- B2 协议 fuzz：新增 `tests/jvm/FuzzTest.java`，确定性种子对两个解析器注入 4 万例
+  随机/畸形输入，断言不抛异常且返回值在合法域内（40009 passed）。
+- B1 变异测试：新增 `tests/test_mutation.py`，对纯函数注入 10 个等价缺陷
+  （阈值/常量/分支反向），10/10 均被单测捕获，接入 CI 与 run_all。
+- B7 发布校验：新增 `tests/verify_release_asset.py`，从 GitHub API 下载 Release asset
+  与本地 APK 比对 SHA256 与大小，v1.6 实测 6/6 PASS。
+- B8 追踪矩阵：`docs/test_traceability.md` 从 21 条扩到 35 条，覆盖全部新测试点，
+  自动校验 3/3 PASS。
+- 文档拉通：清理重复与孤儿文件（根目录中间报告、无引用图标 `ic_clock.png`），
+  `dist/` 安装包更新至 v1.6 与 Release 同源，README/CHANGELOG/缺口分析中的
+  断言数、套件数、报告链接与覆盖率报告路径全部对齐当前实现。
+- 实测：JVM 单测合计 189+116+40009 例全通过；变异 10/10 捕获；APK 手工链构建与签名校验通过。
+  本轮为纯逻辑等价重构，**未复跑真机 E2E**，发版前需补跑。
+
 ## v1.6 — 2026-12-07（测试体系与可测性全面补齐）
 
 安装包：`msclock-v1.6.apk`（versionCode 7 / versionName 1.6）。功能行为与 v1.5 一致，
@@ -249,6 +281,8 @@
 ## v1.1 — 2026-10-28
 
 安装包：`dist/毫秒悬浮时钟.apk`（versionCode 2 / versionName 1.1，可覆盖安装升级）
+> 注：`dist/` 内的安装包已随 v1.6 更新为当前版本（versionCode 7）。
+> 本条目记录的 SHA-256 属历史发布包，仅作版本溯源用。
 
 ### 校时速度
 
@@ -275,7 +309,7 @@
 ### 验证
 
 - 真机（OPPO PEYM00 / ColorOS / Android 13）：深度用例 27/27、界面用例 32/32、校时网络 13/13 全部通过。
-- 安装包 `dist/毫秒悬浮时钟.apk`，SHA-256 `2135d89dbf908ad1040c3d2db32acfbb5f97071cd11a022e5b9b147a76b3e2a2`。
+- 安装包 `dist/毫秒悬浮时钟.apk`，SHA-256 `2135d89dbf908ad1040c3d2db32acfbb5f97071cd11a022e5b9b147a76b3e2a2`（历史发布包指纹，`dist/` 现已更新为 v1.6）。
 
 ## v1.0 — 2026-10-28（首个公开版本）
 
